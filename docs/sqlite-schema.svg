@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="850" viewBox="0 0 1200 850" role="img" aria-labelledby="title desc">
+<title id="title">SQLite 数据库设计</title>
+<desc id="desc">jobs 对 slices 为一对多。每个分片或单条重试使用独立记录，通过 job_id 关联任务。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#52687a"/></marker></defs>
+<g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="850" rx="0" fill="#f6f9fc" stroke="none" stroke-width="1.4"/>
+<text x="42" y="42" text-anchor="start" font-size="16" font-weight="700" fill="#006e64" font-family="Menlo, Consolas, monospace">SHARDFLOW    /    v0.1.0</text>
+<text x="1158" y="42" text-anchor="end" font-size="16" font-weight="600" fill="#52687a" font-family="Menlo, Consolas, monospace">02  /  DATA MODEL</text>
+<text x="42" y="89" text-anchor="start" font-size="32" font-weight="700" fill="#132f43">SQLite 数据库设计</text>
+<rect x="40" y="124" width="468" height="250" rx="13" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
+<rect x="40" y="124" width="468" height="60" rx="11" fill="#2257a5" stroke="#2257a5" stroke-width="1.4"/>
+<text x="60" y="162" text-anchor="start" font-size="24" font-weight="700" fill="#ffffff" font-family="Menlo, Consolas, monospace">jobs</text>
+<text x="488" y="161" text-anchor="end" font-size="17" font-weight="500" fill="#ffffff">任务</text>
+<text x="58" y="212" text-anchor="start" font-size="17" font-weight="600" fill="#2257a5" font-family="Menlo, Consolas, monospace">id</text>
+<text x="216" y="212" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="306" y="212" text-anchor="start" font-size="15" font-weight="700" fill="#2257a5" font-family="Menlo, Consolas, monospace">PK</text>
+<text x="490" y="212" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">任务 ID</text>
+<rect x="42" y="223" width="464" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="58" y="247" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">name</text>
+<text x="216" y="247" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="490" y="247" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">任务名</text>
+<text x="58" y="282" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">created_at</text>
+<text x="216" y="282" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="490" y="282" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">创建时刻</text>
+<rect x="42" y="293" width="464" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="58" y="317" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">total</text>
+<text x="216" y="317" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="490" y="317" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">原分片数</text>
+<text x="58" y="352" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">trace_id</text>
+<text x="216" y="352" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="490" y="352" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">提交链路 ID</text>
+<rect x="614" y="124" width="546" height="531" rx="13" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
+<rect x="614" y="124" width="546" height="60" rx="11" fill="#006e64" stroke="#006e64" stroke-width="1.4"/>
+<text x="634" y="162" text-anchor="start" font-size="24" font-weight="700" fill="#ffffff" font-family="Menlo, Consolas, monospace">slices</text>
+<text x="1140" y="161" text-anchor="end" font-size="17" font-weight="500" fill="#ffffff">分片与单条重试</text>
+<text x="632" y="212" text-anchor="start" font-size="17" font-weight="600" fill="#006e64" font-family="Menlo, Consolas, monospace">id</text>
+<text x="790" y="212" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="880" y="212" text-anchor="start" font-size="15" font-weight="700" fill="#006e64" font-family="Menlo, Consolas, monospace">PK</text>
+<text x="1142" y="212" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">工作记录 ID</text>
+<rect x="616" y="223" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="247" text-anchor="start" font-size="17" font-weight="600" fill="#006e64" font-family="Menlo, Consolas, monospace">job_id</text>
+<text x="790" y="247" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="880" y="247" text-anchor="start" font-size="15" font-weight="700" fill="#006e64" font-family="Menlo, Consolas, monospace">FK</text>
+<text x="1142" y="247" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">所属任务</text>
+<text x="632" y="282" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">range_start</text>
+<text x="790" y="282" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="282" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">区间起点（含）</text>
+<rect x="616" y="293" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="317" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">range_end</text>
+<text x="790" y="317" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="317" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">区间终点（不含）</text>
+<text x="632" y="352" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">page_cursor</text>
+<text x="790" y="352" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="1142" y="352" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">已提交游标</text>
+<rect x="616" y="363" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="387" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">item_id</text>
+<text x="790" y="387" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="1142" y="387" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">重试业务 ID</text>
+<text x="632" y="422" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">attempt</text>
+<text x="790" y="422" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="422" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">尝试序号</text>
+<rect x="616" y="433" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="457" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">status</text>
+<text x="790" y="457" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="1142" y="457" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">工作状态</text>
+<text x="632" y="492" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">ready_at</text>
+<text x="790" y="492" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="492" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">最早领取时刻</text>
+<rect x="616" y="503" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="527" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">expires_at</text>
+<text x="790" y="527" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="527" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">租约到期时刻</text>
+<text x="632" y="562" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">version</text>
+<text x="790" y="562" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="562" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">每次领取加一</text>
+<rect x="616" y="573" width="542" height="34" rx="0" fill="#f3f7fa" stroke="none" stroke-width="1.4"/>
+<text x="632" y="597" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">processed</text>
+<text x="790" y="597" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="1142" y="597" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">累计成功条数</text>
+<text x="632" y="632" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">last_error</text>
+<text x="790" y="632" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">TEXT</text>
+<text x="1142" y="632" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">当前错误码</text>
+<path d="M508 206H558V241H614 M521 196V216 M535 196V216 M596 241L613 230 M596 241L613 252" fill="none" stroke="#52687a" stroke-width="2"/>
+<text x="524" y="185" text-anchor="middle" font-size="16" font-weight="700" fill="#2257a5">1</text>
+<text x="598" y="218" text-anchor="middle" font-size="16" font-weight="700" fill="#006e64">N</text>
+<rect x="40" y="393" width="468" height="259" rx="12" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
+<text x="60" y="425" text-anchor="start" font-size="21" font-weight="700" fill="#132f43">查询索引</text>
+<text x="60" y="462" text-anchor="start" font-size="18" font-weight="650" fill="#006e64" font-family="Menlo, Consolas, monospace">slices_due</text>
+<text x="60" y="486" text-anchor="start" font-size="16" font-weight="400" fill="#52687a" font-family="Menlo, Consolas, monospace">status, ready_at, id</text>
+<text x="480" y="462" text-anchor="end" font-size="16" font-weight="500" fill="#52687a">领取</text>
+<text x="60" y="521" text-anchor="start" font-size="18" font-weight="650" fill="#006e64" font-family="Menlo, Consolas, monospace">slices_expiry</text>
+<text x="60" y="547" text-anchor="start" font-size="16" font-weight="400" fill="#52687a" font-family="Menlo, Consolas, monospace">status, expires_at</text>
+<text x="480" y="521" text-anchor="end" font-size="16" font-weight="500" fill="#52687a">回收</text>
+<text x="60" y="593" text-anchor="start" font-size="18" font-weight="650" fill="#006e64" font-family="Menlo, Consolas, monospace">slices_job</text>
+<text x="60" y="619" text-anchor="start" font-size="16" font-weight="400" fill="#52687a" font-family="Menlo, Consolas, monospace">job_id, id</text>
+<text x="480" y="593" text-anchor="end" font-size="16" font-weight="500" fill="#52687a">汇总</text>
+<rect x="40" y="681" width="1120" height="130" rx="12" fill="#eaf1fb" stroke="#ccdaeb" stroke-width="1.4"/>
+<text x="62" y="716" text-anchor="start" font-size="19" font-weight="700" fill="#2257a5">读图说明</text>
+<text x="62" y="750" text-anchor="start" font-size="17" font-weight="400" fill="#132f43">item_id 为空代表原分片，非空代表单条重试。两者共享 job_id，表中没有父分片外键。</text>
+<text x="62" y="783" text-anchor="start" font-size="17" font-weight="400" fill="#132f43">新库的两个主键均使用 AUTOINCREMENT。时间使用 Unix 纳秒，任务进度由工作记录聚合。</text>
+</g>
+</svg>

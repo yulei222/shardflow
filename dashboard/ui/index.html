@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shardflow · 任务监控</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23007968' d='M0 6L15 0l15 6-15 6zM0 10l15 6 15-6v5l-15 6-15-6zM0 19l15 6 15-6v5l-15 6-15-6z'/%3E%3C/svg%3E">
+<style>
+:root{font:14px/1.55 system-ui,sans-serif;color:#172c3b;background:#f3f6f8;--ink:#102d3e;--muted:#607683;--line:#dfe6ea;--teal:#007968}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+button,input{font:inherit}
+button{cursor:pointer;border:0;background:none}
+button:disabled{opacity:.6;cursor:wait}
+button:focus-visible,input:focus-visible{outline:3px solid #5fb4fc;outline-offset:3px}
+[hidden]{display:none!important}
+.wrap{width:min(1160px,92%);margin:auto}
+header{background:var(--ink);color:white}
+.flexrow{display:flex;align-items:center;gap:12px}
+.between{justify-content:space-between}
+header .wrap{height:68px}
+.brand{font:bold 24px/1 ui-monospace,monospace;letter-spacing:-1.5px}
+.version{border:1px solid #55707d;border-radius:5px;padding:1px 6px;font:12px monospace;color:#c1d1d8}
+#live{color:#ffcd85;font-size:13px}
+#live:before,.tag:before{content:"";display:inline-block;background:currentColor;width:7px;height:7px;border-radius:50%;margin-right:7px}
+#live.ok{color:#6fe6c5}
+main.wrap{padding:34px 0}
+main h1{font-size:26px;font-weight:700;letter-spacing:-.7px}
+main h2{font-size:16px;font-weight:650}
+small,.note,footer{font-size:12px;color:var(--muted)}
+.gridbox{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) 300px;align-items:start;margin-top:20px}
+.gridbox:has(aside[hidden]){grid-template-columns:1fr}
+.card{background:white;border-radius:13px;border:1px solid var(--line);box-shadow:0 2px 4px #132d4104;overflow:hidden}
+.pad{padding:20px 22px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.metric{border-left:1px solid var(--line);padding-left:22px;color:var(--muted);font-size:13px}
+.metric:first-child{border:0;padding:0}
+#logWarning{margin-top:14px;padding:8px 12px;background:#fff0df;color:#934000;border-radius:7px;font-size:13px}
+strong{font-size:30px;letter-spacing:-1px;display:block;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.chart{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.chart b{color:var(--teal);font:600 14px monospace}
+#plot{width:100%;height:138px;margin:12px 0 4px;background:repeating-linear-gradient(to top,#e6edef,#e6edef 1px,transparent 1px,transparent 25%)}
+.axis{font:11px monospace;color:var(--muted)}
+.jobs{margin-top:18px}
+.job{border-top:1px solid var(--line);padding:18px 22px}
+.job b{font-size:14px;overflow-wrap:anywhere}
+.tag{padding:2px 9px;border-radius:16px;color:#036e60;background:#e4f7f0;font-size:12px;white-space:nowrap}
+.tag.warn{color:#ae4900;background:#fff0df}
+.tag.active{color:#2254a4;background:#e9f2ff}
+.track{height:6px;background:#eaf0f4;border-radius:8px;margin:12px 0;overflow:hidden}
+.bar{height:100%;background:#0b9881;transition:width .3s}
+.stats{font-size:12px;color:var(--muted);display:flex;gap:6px 18px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+details{margin-top:10px;font-size:12px;color:#9e4915;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
+#empty{text-align:center;padding:42px 18px;color:var(--muted);border-top:1px solid var(--line)}
+aside .card+ .card{margin-top:18px}
+label{display:block;font-size:13px;margin:18px 0 6px}
+input[type=number]{width:100%;border:1px solid #bacbd4;border-radius:7px;padding:10px;color:var(--ink);font-variant-numeric:tabular-nums}
+#submit{display:block;width:100%;padding:11px;background:var(--teal);color:white;border-radius:7px;margin-top:16px;font-weight:600}
+#submit:hover{background:#006957}
+#message{font-size:13px;margin-top:8px;color:var(--teal)}
+#message.error{color:#b73b23}
+.switch{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;border-top:1px solid var(--line);padding:16px 0;color:var(--ink)}
+.switch:last-child{padding-bottom:0}
+.switch span{font-weight:600}
+.switch small{display:block;margin-top:3px;font-weight:400}
+.switch:after{content:"";width:36px;height:21px;background:radial-gradient(circle at 10px 50%,white 7px,transparent 8px),#b8c8d1;border-radius:20px}
+.switch[aria-checked=true]:after{background:radial-gradient(circle at 26px 50%,white 7px,transparent 8px),#e37235}
+footer{margin-top:22px}
+@media(max-width:850px){.gridbox{grid-template-columns:1fr}aside{grid-row:1;display:grid;grid-template-columns:1fr 1fr;gap:12px}aside .card+ .card{margin:0}}
+@media(max-width:560px){aside{display:block}aside .card+ .card{margin-top:12px}.pad,.job{padding:16px}.metric{padding-left:10px}strong{font-size:22px}.version{display:none}.metrics{gap:6px}.wrap{width:94%}main.wrap{padding-top:18px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap flexrow between">
+    <div class="flexrow">
+      <svg width="29" height="30" viewBox="0 0 30 30" aria-hidden="true">
+        <path fill="#58e0bd" d="M0 6L15 0l15 6-15 6zM0 10l15 6 15-6v5l-15 6-15-6zM0 19l15 6 15-6v5l-15 6-15-6z"/>
+      </svg>
+      <span class="brand">shardflow</span><span class="version">v0.1.0</span>
+    </div>
+    <span id="live" role="status">连接中</span>
+  </div>
+</header>
+<main class="wrap">
+  <div class="flexrow between">
+    <h1>任务监控</h1><span class="note" id="stamp">等待首次快照</span>
+  </div>
+  <div class="gridbox">
+    <section>
+      <div class="card pad">
+        <div class="metrics">
+          <div class="metric">忙碌 Worker<strong id="workers">—</strong></div>
+          <div class="metric">累计批次调用<strong id="calls">—</strong></div>
+          <div class="metric">熔断拦截<strong id="rejected">—</strong></div>
+        </div>
+        <div id="logWarning" role="status" hidden></div>
+        <div class="chart">
+          <div class="flexrow between"><h2>批次调用速率</h2><b id="speed">0.0 次 / 秒</b></div>
+          <svg id="plot" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" aria-label="最近 60 秒本机批次调用趋势">
+            <defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#18aa90" stop-opacity=".25"/><stop offset="1" stop-color="#18aa90" stop-opacity=".02"/></linearGradient></defs>
+            <path id="area" fill="url(#fill)"/>
+            <polyline id="line" fill="none" stroke="#078574" stroke-width="2" vector-effect="non-scaling-stroke"/>
+          </svg>
+          <div class="axis flexrow between"><span>−60s</span><span>−45s</span><span>−30s</span><span>−15s</span><span>现在</span></div>
+        </div>
+      </div>
+      <div class="card jobs">
+        <div class="pad flexrow between"><h2>最近任务</h2><small>共享存储 · 最新 20 个</small></div>
+        <div id="empty">暂无任务</div><div id="jobs"></div>
+      </div>
+    </section>
+    <aside id="demo" hidden>
+      <form class="card pad" id="newJob">
+        <h2>同步沙盒</h2>
+        <label for="count">模拟订单数量</label>
+        <input id="count" type="number" required min="1" step="1" value="20000">
+        <small id="limit"></small>
+        <button id="submit" type="submit">＋ 提交同步任务</button>
+        <div role="status" id="message"></div>
+      </form>
+      <div class="card pad">
+        <h2>故障注入</h2>
+        <p class="note" style="margin:5px 0 18px">对所有任务的后续调用生效</p>
+        <button class="switch" role="switch" aria-checked="false" data-key="slow"><span>下游延迟<small>每次调用耗时 1.8 秒</small></span></button>
+        <button class="switch" role="switch" aria-checked="false" data-key="partial"><span>部分失败<small>每 100 条拆出 1 条重试</small></span></button>
+        <button class="switch" role="switch" aria-checked="false" data-key="outage"><span>下游中断<small>连续失败 4 次后熔断 3 秒</small></span></button>
+      </div>
+    </aside>
+  </div>
+  <footer class="flexrow between"><span>本机指标包含重试和熔断拦截</span><span>SSE · 500 ms</span></footer>
+</main>
+<template id="row">
+  <article class="job">
+    <div class="flexrow between"><b></b><span class="tag"></span></div>
+    <div class="track"><div class="bar"></div></div>
+    <div class="stats"></div>
+    <details hidden><summary>执行详情</summary><pre></pre></details>
+  </article>
+</template>
+<script>
+const get = id => document.getElementById(id)
+const fmt = n => n.toLocaleString('zh-CN')
+const keys = [...document.querySelectorAll('.switch')]
+let last, switches, saving = false
+const historyPoints = Array(120).fill(0)
+function plot(calls) {
+  const now = performance.now()
+  const speed = last ? Math.max(0,calls-last.calls)*1000/Math.max(1,now-last.now) : 0
+  last = {calls,now}
+  historyPoints.shift()
+  historyPoints.push(speed)
+  const peak = Math.max(1,...historyPoints)
+  const points = historyPoints.map((n,i) => (i*600/119)+','+(139-130*n/peak)).join(' ')
+  get('line').setAttribute('points',points)
+  get('area').setAttribute('d','M0,140 L'+points+' L600,140Z')
+  get('speed').textContent = speed.toFixed(1)+' 次 / 秒'
+}
+function renderJobs(jobs) {
+  get('empty').hidden = jobs.length>0
+  const active = new Set(jobs.map(j=>'job-'+j.id))
+  for (const row of [...get('jobs').children]) if (!active.has(row.id)) row.remove()
+  for (const j of [...jobs].reverse()) {
+    const id = 'job-'+j.id
+    let row = get(id)
+    if (!row) {
+      row = get('row').content.firstElementChild.cloneNode(true)
+      row.id = id
+      get('jobs').prepend(row)
+    }
+    const done = j.succeeded+j.failed
+    const running = done<j.total || j.retryPending>0
+    const failed = j.failed+j.retryFailed>0
+    row.querySelector('b').textContent = '任务 #'+j.id
+    const tag = row.querySelector('.tag')
+    tag.className = 'tag '+(running?'active':failed?'warn':'')
+    tag.textContent = running?(done===j.total?'重试中':'执行中'):failed?'存在失败':'已完成'
+    row.querySelector('.bar').style.width = done/j.total*100+'%'
+    const stats = ['分片 '+done+'/'+j.total,'成功 '+fmt(j.processed)+' 条','失败分片 '+j.failed,
+      '待重试 '+j.retryPending,'重试成功 '+j.retrySucceeded,'失败项 '+j.retryFailed]
+    row.querySelector('.stats').replaceChildren(...stats.map(text=>{
+      const span=document.createElement('span')
+      span.textContent=text
+      return span
+    }))
+    row.querySelector('details').hidden = !j.lastError && !j.traceId
+    row.querySelector('pre').textContent = [j.traceId && 'Trace ID  '+j.traceId,j.lastError && '错误码  '+j.lastError].filter(Boolean).join('\n')
+  }
+}
+function sync(faults) {
+  switches = faults
+  keys.forEach(b=>b.setAttribute('aria-checked',String(faults[b.dataset.key])))
+}
+const events = new EventSource('api/events')
+events.onmessage = ev=>{
+  const data=JSON.parse(ev.data)
+  get('live').className='ok'
+  get('live').textContent='实时连接'
+  get('stamp').textContent='更新于 '+new Date().toLocaleTimeString()
+  get('workers').textContent=data.busy+' / '+data.workers
+  get('calls').textContent=fmt(data.calls)
+  get('rejected').textContent=fmt(data.rejected)
+  const warning=get('logWarning')
+  warning.hidden=!(data.droppedLogs || data.logErrors)
+  if(!warning.hidden) warning.textContent='本机日志累计丢弃 '+fmt(data.droppedLogs)+' 条，写入失败 '+fmt(data.logErrors)+' 条'
+  plot(data.calls)
+  renderJobs(data.jobs)
+  if(data.faults){
+    get('demo').hidden=false
+    get('count').max=data.maxItems
+    get('limit').textContent='单次上限 '+fmt(data.maxItems)+' 条'
+    if(!saving) sync(data.faults)
+  }
+}
+events.onerror = ()=>{
+  get('live').className=''
+  get('live').textContent='连接中断，重连中'
+  last=null
+}
+async function send(path,method,data) {
+  const r=await fetch('api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  if(!r.ok) throw Error('请求失败，请稍后再试 ('+r.status+')')
+  return r.json()
+}
+function message(text,error=false){
+  get('message').textContent=text
+  get('message').className=error?'error':''
+}
+keys.forEach(b=>b.onclick=async()=>{
+  saving=true
+  keys.forEach(k=>k.disabled=true)
+  const key=b.dataset.key
+  try{sync(await send('faults','PUT',{...switches,[key]:!switches[key]}))}
+  catch(e){message(e.message,true)}
+  finally{saving=false;keys.forEach(k=>k.disabled=false)}
+})
+get('newJob').onkeydown=ev=>{
+  if(ev.ctrlKey && ev.key==='Enter'){ev.preventDefault();if(!get('submit').disabled) ev.currentTarget.requestSubmit()}
+}
+get('newJob').onsubmit=async ev=>{
+  ev.preventDefault()
+  get('submit').disabled=true
+  try{const j=await send('jobs','POST',{count:get('count').valueAsNumber});message('已提交任务 #'+j.id)}
+  catch(e){message(e.message,true)}
+  finally{get('submit').disabled=false}
+}
+</script>
+</body>
+</html>

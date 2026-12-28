@@ -1,0 +1,42 @@
+# Local assistants, private notes and per-machine tools
+/.agents/
+/.claude/
+/.codex/
+/.trellis/
+/AGENTS.md
+/.local/
+/.idea/
+/.vscode/
+.DS_Store
+*.swp
+*.local
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+/logs/
+
+# Build, test and profiling output
+/bin/
+/dist/
+/sandbox-server
+/reconciliation
+*.test
+*.out
+*.prof
+*.pprof
+coverage.html
+__pycache__/
+*.pyc
