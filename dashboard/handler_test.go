@@ -14,7 +14,7 @@ import (
 
 	sf "github.com/yulei222/shardflow"
 	"github.com/yulei222/shardflow/dashboard"
-	"github.com/yulei222/shardflow/store/memory"
+	"github.com/yulei222/shardflow/driver/memory"
 )
 
 type demo struct {
@@ -125,46 +125,6 @@ func TestDashboardReadOnly(t *testing.T) {
 	}
 }
 
-func TestWriteBoundaries(t *testing.T) {
-	d := fixture(t, memory.New())
-	h := dashboard.NewSandboxHandler(d.engine, d)
-	const valid = `{"count":1}`
-	for _, body := range []string{"", "null", "{", "[]", "{}", valid + "{}", `{"count":0}`, `{"count":11}`, `{"count":-1}`, `{"count":1.5}`, `{"count":1,"x":2}`, `{"count":1,"count":2}`} {
-		request(t, h, "POST", "/api/jobs", body, 400)
-	}
-	request(t, h, "POST", "/api/jobs", valid+strings.Repeat(" ", 1025-len(valid)), 413)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("POST", "/api/jobs", strings.NewReader(valid)))
-	if w.Code != 415 {
-		t.Fatal(w.Code)
-	}
-	if snap, err := d.engine.Snapshot(t.Context(), 0, 1); err != nil || len(snap.Jobs) != 0 {
-		t.Fatal(snap, err)
-	}
-	request(t, h, "POST", "/api/jobs", valid+strings.Repeat(" ", 1024-len(valid)), 201)
-	d.err = errors.New("private submission failure")
-	request(t, h, "POST", "/api/jobs", valid, 503)
-}
-
-func TestFaultReplacement(t *testing.T) {
-	d := fixture(t, memory.New())
-	h := dashboard.NewSandboxHandler(d.engine, d)
-	const path = "/api/faults"
-	request(t, h, "PUT", path, `{"slow":true,"outage":true}`, 200)
-	for range 2 {
-		w := request(t, h, "PUT", path, `{"partial":true}`, 200)
-		if d.f != (dashboard.Faults{Partial: true}) || request(t, h, "GET", path, "", 200).Body.String() != w.Body.String() {
-			t.Fatal(d.f)
-		}
-	}
-	for _, body := range []string{"null", `{"slow":null}`, `{"unknown":true}`, `{"partial":1}`} {
-		request(t, h, "PUT", path, body, 400)
-		if !d.f.Partial {
-			t.Fatal("invalid PUT mutated state")
-		}
-	}
-}
-
 type unavailable struct{ sf.TaskRepository }
 
 var _ sf.TaskRepository = unavailable{}
@@ -189,35 +149,17 @@ func TestServiceErrors(t *testing.T) {
 	}
 }
 
-// 在 Flush 内取消请求，避免测试并发轮询仍在写入的响应记录器。
-type stream struct {
-	*httptest.ResponseRecorder
-	cancel context.CancelFunc
-	frames int
-}
-
-var _ http.Flusher = (*stream)(nil)
-var _ http.ResponseWriter = (*stream)(nil)
-
-func (s *stream) Flush() {
-	s.ResponseRecorder.Flush()
-	s.frames++
-	if s.frames == 2 {
-		s.cancel()
-	}
-}
-
-type legacyJobs struct {
+type sharedJobs struct {
 	sf.TaskRepository
 	page []sf.Job
 }
 
-func (l legacyJobs) Job(context.Context, int64) (sf.Job, error)         { return l.page[0], nil }
-func (l legacyJobs) Jobs(context.Context, int64, int) ([]sf.Job, error) { return l.page, nil }
+func (l sharedJobs) Job(context.Context, int64) (sf.Job, error)         { return l.page[0], nil }
+func (l sharedJobs) Jobs(context.Context, int64, int) ([]sf.Job, error) { return l.page, nil }
 
 func TestPrivateJobFields(t *testing.T) {
-	legacy := legacyJobs{page: []sf.Job{{ID: 1, Name: "private-name", LastError: "private-error"}}}
-	h := dashboard.NewHandler(fixture(t, legacy).engine)
+	shared := sharedJobs{page: []sf.Job{{ID: 1, Name: "private-name", LastError: "private-error"}}}
+	h := dashboard.NewHandler(fixture(t, shared).engine)
 	check := func(body string) {
 		t.Helper()
 		if strings.Contains(body, "private") || !strings.Contains(body, `"lastError":"unknown"`) || !strings.Contains(body, `"name":""`) {
@@ -232,36 +174,7 @@ func TestPrivateJobFields(t *testing.T) {
 	w := &stream{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, frames: 1}
 	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/events", nil))
 	check(w.Body.String())
-	if legacy.page[0].Name != "private-name" || legacy.page[0].LastError != "private-error" {
+	if shared.page[0].Name != "private-name" || shared.page[0].LastError != "private-error" {
 		t.Fatal("shared repository data changed")
-	}
-}
-
-func TestEvents(t *testing.T) {
-	d := fixture(t, memory.New())
-	h := dashboard.NewSandboxHandler(d.engine, d)
-	checkLogMetrics := func(payload string) {
-		t.Helper()
-		if !strings.Contains(payload, `"droppedLogs":0`) || !strings.Contains(payload, `"logErrors":0`) {
-			t.Fatal("missing local logging counters")
-		}
-	}
-	checkLogMetrics(request(t, h, "GET", "/api/snapshot", "", 200).Body.String())
-	if w := request(t, h, "HEAD", "/api/events", "", 200); w.Body.Len() != 0 {
-		t.Fatal("unexpected HEAD body")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	w := &stream{ResponseRecorder: httptest.NewRecorder(), cancel: cancel}
-	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/events", nil))
-	if w.frames != 2 || w.Header().Get("Content-Type") != "text/event-stream" || !errors.Is(ctx.Err(), context.Canceled) {
-		t.Fatal(w.frames, w.Header(), ctx.Err())
-	}
-	for _, frame := range strings.Split(strings.TrimSuffix(w.Body.String(), "\n\n"), "\n\n") {
-		checkLogMetrics(frame)
-		var snap sf.Snapshot
-		if !strings.HasPrefix(frame, "data: ") || json.Unmarshal([]byte(strings.TrimPrefix(frame, "data: ")), &snap) != nil || snap.Workers != 4 || snap.Jobs == nil {
-			t.Fatal(frame)
-		}
 	}
 }

@@ -17,7 +17,7 @@ import (
 
 	sf "github.com/yulei222/shardflow"
 	"github.com/yulei222/shardflow/dashboard"
-	"github.com/yulei222/shardflow/store/memory"
+	"github.com/yulei222/shardflow/driver/memory"
 	"golang.org/x/time/rate"
 )
 

@@ -7,4 +7,4 @@
 - 提供异步结构化日志、内嵌只读控制台和使用模拟订单的本地沙盒。
 - 包含共享驱动契约、并发与故障恢复测试，以及 [本地演示](docs/demo.md)。
 
-当前为开发版本。兼容性、迁移和交付边界见 [存储说明](docs/storage.md)。
+[包结构](docs/architecture.md) · [存储说明](docs/storage.md) · [运行与故障定位](docs/operations.md)

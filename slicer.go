@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+// SliceSpec 描述左闭右开区间 [Start, End)。时间边界使用 Unix 纳秒。
+type SliceSpec struct {
+	Start, End int64
+}
+
 // Slicer 在任务发布前一次生成全部分片。调用方应控制分片总数。
 type Slicer interface {
 	// Split 返回非空的左闭右开区间列表。实现应保证目标范围无遗漏、无重叠。

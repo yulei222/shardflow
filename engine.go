@@ -53,7 +53,12 @@ func New(repository TaskRepository, handler BatchHandler, options ...Option) (*E
 			return nil, invalid("middleware handler")
 		}
 	}
-	return &Engine{cfg: cfg, repository: repository, handler: handler}, nil
+	e := &Engine{cfg: cfg, repository: repository, handler: handler}
+	if cfg.logger.Handler() != slog.DiscardHandler {
+		// 任务允许先提交后启动，启动前只缓存有界的日志事件。
+		e.logs = make(chan logEvent, logCapacity)
+	}
+	return e, nil
 }
 
 // Start 启动固定数量的 Worker 和租约回收协程。取消 ctx 或调用 [Engine.Stop] 可停机。
@@ -80,7 +85,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	go func() { defer wg.Done(); e.reaper(run) }()
 	go func() {
-		wg.Wait() // Worker 退出前已等待各自的心跳结束，此时所有日志生产者均已退出。
+		wg.Wait() // Worker 退出前已经等待各自的心跳结束。
 		finishLogs()
 		close(done)
 	}()
@@ -145,6 +150,7 @@ func (e *Engine) SubmitJob(ctx context.Context, name string, s Slicer) (int64, e
 	if err != nil {
 		return 0, fmt.Errorf("create job: %w", privateCause{err})
 	}
+	e.logSubmission(ctx, id)
 	return id, nil
 }
 
@@ -155,7 +161,6 @@ func (e *Engine) Job(ctx context.Context, id int64) (Job, error) {
 		return Job{}, fmt.Errorf("job %d: %w", id, privateCause{err})
 	}
 	j.LastError = SafeErrorCode(j.LastError)
-	j.TraceID = validTrace(j.TraceID)
 	return j, nil
 }
 
@@ -181,11 +186,10 @@ func (e *Engine) Snapshot(ctx context.Context, before int64, limit int) (Snapsho
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("list jobs: %w", privateCause{err})
 	}
-	// 第三方仓库可能复用切片。先复制再过滤旧记录中的诊断文本和无效追踪 ID。
+	// 第三方仓库可能复用切片。先复制再过滤外部记录中的诊断文本。
 	jobs = slices.Clone(jobs)
 	for i := range jobs {
 		jobs[i].LastError = SafeErrorCode(jobs[i].LastError)
-		jobs[i].TraceID = validTrace(jobs[i].TraceID)
 	}
 	return Snapshot{
 		Workers: e.cfg.workers, Busy: e.busy.Load(), Calls: e.calls.Load(),

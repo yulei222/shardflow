@@ -15,8 +15,9 @@ func (e *Engine) worker(ctx context.Context, workerID int) {
 		s, err := e.repository.Claim(ctx, e.cfg.clock.Now(), e.cfg.ttl)
 		if err == nil {
 			e.busy.Add(1)
-			scope := logScope{worker: workerID, job: s.JobID, lease: s.Lease, attempt: s.Attempt, traceID: validTrace(s.TraceID)}
-			batchErr, commitErr := e.execute(ctx, s, scope)
+			run := NewTrace(ctx)
+			scope := logScope{worker: workerID, job: s.JobID, lease: s.Lease, attempt: s.Attempt, traceID: TraceID(run)}
+			batchErr, commitErr := e.execute(run, s, scope)
 			e.busy.Add(-1)
 			// 在提交检查点并回收心跳协程后再报告错误，避免日志处理延迟影响续租。
 			if batchErr != nil {
@@ -43,8 +44,6 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	if ctx.Err() != nil || !e.cfg.clock.Now().Before(s.ExpiresAt) {
 		return
 	}
-	// 从工作记录恢复提交链路，执行生命周期由引擎控制，提交请求结束不影响此页。
-	ctx = context.WithValue(ctx, traceKey{}, scope.traceID)
 	ctx, end := traceTask(ctx, "shardflow.batch")
 	defer end()
 	if trace.IsEnabled() {
@@ -78,6 +77,9 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	// 取消信号和提交可能同时发生，最终写入权限由仓库在提交时校验。
 	commitErr = e.repository.Commit(run, s.Lease, e.cfg.clock.Now(), change)
 	commit.End()
+	if e.logs != nil && err == nil && commitErr == nil {
+		e.enqueue(logEvent{at: e.cfg.clock.Now(), level: slog.LevelDebug, message: "checkpoint committed", scope: scope})
+	}
 	if trace.IsEnabled() {
 		trace.Logf(run, "checkpoint", "status=%s error=%s", change.Status, ErrorCode(commitErr))
 	}

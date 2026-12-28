@@ -22,26 +22,27 @@ go run ./examples/reconciliation
 
 ## 整体架构
 
-![分片生成、任务状态仓库、Worker 池、心跳回收、业务处理与面板](docs/architecture.svg)
+![分片生成、任务状态仓库、Worker 池、心跳回收、业务处理与面板](docs/images/architecture.svg)
 
-[TaskRepository](store.go) 保存任务、分片、租约、检查点和失败项。业务数据由 [BatchHandler](job.go) 自行读写。提交请求结束后，Worker 仍可继续执行任务。
+[包职责与调用流程](docs/architecture.md)介绍各模块如何协作。[TaskRepository](repository.go) 保存任务、分片、租约、检查点和失败项。业务数据由 [BatchHandler](batch.go) 自行读写。提交请求结束后，Worker 仍可继续执行任务。
 
 **交付语义为至少一次。** 租约版本可以阻止过期 Worker 覆盖新进度。若进程在写入下游后、提交检查点前退出，同一页可能重放。下游应使用稳定业务 ID 做幂等写入。
 
 | 需要验证的问题 | 实现 | 可复现的测试 |
 | --- | --- | --- |
-| 旧 Worker 在租约过期后还能提交吗？ | [续租与回收](watchdog.go) · [条件更新](store/sqlite/sqlite.go) | [两种驱动共用的过期与并发提交测试](store/storetest/suite.go) |
-| 写入第二个失败项时报错，游标会提前推进吗？ | [SQLite 事务](store/sqlite/sqlite.go) | [TestCheckpointRollback](store/sqlite/sqlite_test.go) |
-| 重启后如何找到原页中的失败项？ | [检查点与重试](worker.go) | [TestRetryAfterRestart](store/sqlite/sqlite_test.go) |
-| 日志写入阻塞时，Worker 能继续提交吗？ | [有界日志队列](logging.go) | [TestBlockedLogAfterCommit 和 TestLogOverflowAndDrain](logging_test.go) |
+| 旧 Worker 在租约过期后还能提交吗？ | [续租与回收](watchdog.go) · [条件更新](driver/sqlite/lease.go) | [两种驱动共用的过期与并发提交测试](driver/drivertest/suite.go) |
+| 写入第二个失败项时报错，游标会提前推进吗？ | [SQLite 事务](driver/sqlite/checkpoint.go) | [TestCheckpointRollback](driver/sqlite/checkpoint_test.go) |
+| 重启后如何找到原页中的失败项？ | [检查点与重试](worker.go) | [TestRetryAfterRestart](tests/integration/recovery_test.go) |
+| 重启后如何关联请求和重试日志？ | [日志字段](docs/operations.md) | [TestHTTPTraceAcrossRestart](tests/integration/trace_test.go) |
+| 日志写入阻塞时，Worker 能继续提交吗？ | [有界日志队列](logging.go) | [TestBlockedLogAfterCommit](logging_test.go)、[TestLogOverflowAndDrain](logging_test.go) |
 
 运行 `make check` 执行静态检查和完整单测，或用 `make verify-recovery` 单独验证文件重开、双引擎协作、事务回滚和重试恢复。
 
 ## 数据库设计
 
-![SQLite 任务和分片表的字段、主外键及索引](docs/sqlite-schema.svg)
+![SQLite 任务和分片表的字段、主外键及索引](docs/images/sqlite-schema.svg)
 
-[建表脚本](store/sqlite/schema.sql) 用 `slices.job_id` 关联 `jobs.id`。一个任务对应多条工作记录。原分片的 `item_id` 为空，拆出的单条重试有独立主键，沿用原范围和原页游标。三个索引分别支持按到期时间领取、回收过期租约和按任务汇总。业务明细不在这两张表内。
+[建表脚本](driver/sqlite/schema.sql) 用 `slices.job_id` 关联 `jobs.id`。一个任务对应多条工作记录。原分片的 `item_id` 为空，拆出的单条重试有独立主键，沿用原范围和原页游标。三个索引分别支持按到期时间领取、回收过期租约和按任务汇总。业务明细不在这两张表内。
 
 ## 作为 SDK 使用
 
@@ -62,7 +63,7 @@ import (
     "time"
 
     sf "github.com/yulei222/shardflow"
-    "github.com/yulei222/shardflow/store/memory"
+    "github.com/yulei222/shardflow/driver/memory"
 )
 
 func run(ctx context.Context) error {
@@ -127,7 +128,7 @@ func main() {
 | 处理器返回值 | 引擎行为 |
 | --- | --- |
 | `Count: 100, Next: "101"` | 提交 100 条成功记录，下次从游标 101 继续 |
-| `Count: 100` 且 `Failures` 含 2 条，批次错误为 nil | 计入 98 条成功记录，另外 2 条独立保存 |
+| `Count: 100` 且 `Failures` 含 2 条，批次错误为 nil | 计入 98 条成功记录，另外 2 条独立保存。永久错误或禁用重试时直接计入 `RetryFailed` |
 | 整批返回非 nil 错误 | 丢弃本次结果，保留已提交的游标 |
 | `Fatal(err)` | 对应分片或单条记录直接失败 |
 | `Retryable(err)` 或未分类错误 | 在重试预算内按指数退避重新调度 |
@@ -154,7 +155,7 @@ sf.WithMiddleware(
 - `memory.New()` 使用最小堆调度到期工作，适合单进程和测试。
 - `sqlite.Open(ctx, "jobs.db")` 自动建表，使用单连接池、5 秒 busy timeout 和 IMMEDIATE 事务。多个本机进程可打开同一文件。SQLite 写入会串行化。以 `sqlite.Open` 替换示例中的内存驱动时，记得在启动 Engine 前注册 `defer repo.Close()`。
 - `sqlite.New(db)` 可包装已有 `*sql.DB`。DML 使用参数化占位符和 CAS。MySQL 接入需调用方提供驱动、连接池及等价建表脚本，ID 使用自增主键，纳秒时间使用有符号 BIGINT。仓库内置 DDL 和实际集成测试仅覆盖 SQLite。
-- 根包仅使用标准库和 `golang.org/x/time/rate`。数据库、控制台分别按需导入。新的任务状态仓库实现可复用 `store/storetest.Run` 和 `Contend`。默认保留历史任务。使用 `PruneCompleted` 可按创建时间分批清理终态任务。查询面板时按任务页聚合，运行成本随所选任务的分片和失败项数量增长。
+- 根包仅使用标准库和 `golang.org/x/time/rate`。数据库、控制台分别按需导入。新的任务状态仓库实现可复用 [drivertest.Run](driver/drivertest/suite.go) 和 [drivertest.Contend](driver/drivertest/concurrency.go)。默认保留历史任务。使用 `PruneCompleted` 可按创建时间分批清理终态任务。查询面板时按任务页聚合，运行成本随所选任务的分片和失败项数量增长。
 
 ```go
 mux.Handle("/ops/", http.StripPrefix("/ops", dashboard.NewHandler(engine)))
@@ -184,18 +185,18 @@ mux.Handle("/ops/", http.StripPrefix("/ops", dashboard.NewHandler(engine)))
 
 ### 日志与隐私
 
-通过 `sf.WithLogger(slog.Default())` 启用异步调度日志。默认静默，无日志队列或写协程。日志由[统一入口](logging.go)控制字段，覆盖领取、批次、续租、提交和回收异常，以及回收数量。批次异常示例见下方。
+通过 `sf.WithLogger(slog.Default())` 启用异步调度日志。默认静默，无日志队列或写协程。日志由[统一入口](logging.go)控制字段，记录任务发布、调度异常和回收数量。开启 Debug 还可查看处理成功的检查点。批次异常示例见下方。
 
 ```json
 {"level":"WARN","msg":"batch failed","trace_id":"d42865de74ec4cf5b2dc2df595b211ac","worker_id":2,"job_id":34,"slice_id":71,"attempt":0,"lease_version":3,"error_code":"timeout"}
 ```
 
-- `worker_id` 是引擎内的逻辑编号。通过 `job_id`、`slice_id` 和 `lease_version` 识别一次领取。HTTP 返回 `X-Trace-ID`。提交链路通过 `Job.TraceID`、`sf.TraceID(ctx)` 和诊断日志关联。运行 `make trace` 生成本机 Go 追踪文件。
+- `worker_id` 是引擎内的逻辑编号。通过 `job_id`、`slice_id` 和 `lease_version` 识别一次领取。HTTP 返回本次请求的 `X-Trace-ID`。每次领取都有独立的执行 ID，可在回调中通过 `sf.TraceID(ctx)` 读取。请求和执行日志用 `job_id` 跨重启关联。运行 `make trace` 生成本机 Go 追踪文件。
 - 引擎不向日志传入原始错误、堆栈、任务名、游标、失败项 ID 或业务上下文。宿主注入的 Logger 和中间件也应避免附加敏感字段。业务错误可用 `sf.ErrorCode(err)` 分类。
 - 每个启用日志的 Engine 使用一个写协程和 256 个排队位置。Worker、心跳和回收协程只尝试入队。队满丢弃新日志，任务状态与重试流程照常推进。
 - 通过 `Snapshot.DroppedLogs` 查看因队满丢弃的事件数，通过 `Snapshot.LogErrors` 查看日志处理器报错或 panic 的次数。两项按本机引擎累计，非零时面板显示提示。日志不保证无损交付。
 - `Stop(ctx)` 等待已入队日志处理完毕。建议使用有超时的 ctx，并限制写入端的阻塞时间。等待超时后可以再次调用 Stop，无法强制中断不响应取消的写入。详见[可观测性规范](docs/operations.md)。
-- 内置驱动新写入的 `last_error` 只存错误码，读取未知旧文本时返回 `unknown`，不改写历史文件。SDK 和数据库仍需使用任务名、游标及失败项 ID 执行和恢复工作。请传不含隐私信息的标识符。
+- 内置驱动的 `last_error` 只存错误码，读取未知值时返回 `unknown`。SDK 和数据库仍需使用任务名、游标及失败项 ID 执行和恢复工作。请传不含隐私信息的标识符。
 
 ## 实测 Benchmark
 
@@ -203,8 +204,8 @@ Apple M1 Pro，darwin/arm64，Go 1.25.6，执行 `make bench`。每轮串行领�
 
 | BenchmarkPage-10 | 迭代次数 | ns/op | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: |
-| memory | 8,800,166 | 120.9 | 0 | 0 |
-| SQLite `:memory:` | 19,105 | 61,667 | 3,943 | 94 |
+| memory | 9,007,368 | 117.7 | 0 | 0 |
+| SQLite `:memory:` | 19,578 | 60,442 | 3,590 | 91 |
 
 这是存储操作的微基准。实际同步吞吐还取决于业务 I/O、事务持久化、并发冲突和故障比例。
 

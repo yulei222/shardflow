@@ -10,7 +10,7 @@ import (
 	"time"
 
 	sf "github.com/yulei222/shardflow"
-	"github.com/yulei222/shardflow/store/memory"
+	"github.com/yulei222/shardflow/driver/memory"
 )
 
 // 每天首次读取行号 73 时模拟金额不符。重试时按日期和行号定位，只核对这一条记录。

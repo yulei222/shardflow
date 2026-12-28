@@ -13,10 +13,12 @@
 | `api/jobs` | POST | 沙盒提交 `{"count":20000}`，201 返回 ID 及相对 Location |
 | `api/faults` | GET、PUT | 沙盒查询或替换故障开关 slow、partial、outage |
 
+每个响应通过 `X-Trace-ID` 返回服务端生成的本次请求标识。客户端传入的同名头会被忽略。任务对象、快照及 SSE 不包含追踪字段。按任务 ID [关联提交与执行日志](operations.md)。
+
 ## 请求边界
 
 - GET 支持 HEAD。集合与快照接受 `before` 和 `limit`。before 默认 0，从最新开始，其余取严格小于该正整数的 ID。用最后一个 ID 请求下一页。limit 默认 20，范围 1–100。重复、未知、空值或编码错误的分页参数返回 400。其他路由忽略未使用的查询参数。
-- 沙盒写入要求 application/json，最大 1024 字节。只接受一个对象，拒绝未知、重复、null 和错误类型的字段。count 范围 1–100000。POST 重放可创建第二个任务。PUT 省略的开关重置为 false。
+- [沙盒写入校验](../dashboard/validation.go)要求 application/json，最大 1024 字节。只接受一个对象，拒绝未知、重复、null 和错误类型的字段。count 范围 1–100000。POST 重放可创建第二个任务。PUT 省略的开关重置为 false。
 - 任务名在公开响应中固定为空，错误仅保留分类码。快照及事件流的 droppedLogs、logErrors 是本机累计计数。一个 SSE 连接对应一个刷新循环，建议限制订阅数并关闭代理缓冲。
 
 ## 错误响应

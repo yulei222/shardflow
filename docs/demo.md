@@ -6,7 +6,7 @@
 
 1. 运行 `go run ./examples/reconciliation`（或 `make demo`）。7 个日期窗口各处理 250 行。日志应显示 `days=7 rows=1750 recovered=7`。
 2. 运行 `go run ./examples/sandbox-server`（或 `make run-sandbox`）。看到 `sandbox ready` 后，在运行沙盒的电脑上打开日志中 `url` 指向的控制台，开启「部分失败」，提交 20,000 条模拟订单。
-3. 观察 20 个分片完成和 200 条单项重试成功，最终成功总数仍为 20,000。原页只计成功的 99 条，恢复的 1 条由独立工作记录计入。展开「执行详情」，查看本次提交的 [Trace ID](operations.md)。
+3. 观察 20 个分片完成和 200 条单项重试成功，最终成功总数仍为 20,000。原页只计成功的 99 条，恢复的 1 条由独立工作记录计入。按面板上的任务 ID 核对进度。[日志关联示例](operations.md)演示如何定位一次执行。
 4. 关闭「部分失败」，开启「下游中断」再提交任务。看到熔断计数增加后关闭故障，等待半开探测。持续故障会耗尽重试预算，不保证恢复所有记录。
 5. 用 Ctrl+C 停止服务。沙盒使用内存，重启会清空模拟状态。
 
@@ -15,17 +15,17 @@
 沙盒使用内存。要观察重启后的进度，在仓库根目录运行 `make verify-recovery`。没有 Make 时可用下面的等价命令。
 
 ```sh
-go test -count=1 -v -run '^(TestSharedEngines|TestFile|TestCheckpointRollback|TestRetryAfterRestart)$' ./store/sqlite
+go test -count=1 -v -run '^(TestSharedEngines|TestFile|TestCheckpointRollback|TestRetryAfterRestart)$' ./driver/sqlite ./tests/integration
 ```
 
-这四个[恢复测试](../store/sqlite/sqlite_test.go)各自创建临时 SQLite 文件。可以对照[租约和事务实现](../store/sqlite/sqlite.go)查看每个测试的断言。
+四个测试各自创建临时 SQLite 文件。可以对照[租约](../driver/sqlite/lease.go)和[事务](../driver/sqlite/checkpoint.go)查看每个断言。
 
 | 测试 | 操作与预期结果 |
 | --- | --- |
-| `TestSharedEngines` | 两个引擎打开同一文件，合计完成 10 个分片、20 次分页处理和 10 次单条重试，最终成功 40 条。 |
-| `TestFile` | 竞争领取、回收过期租约并提交第一页。关闭全部连接后重开，下一次领取仍能读到游标 `50` 和已处理数 50。 |
-| `TestCheckpointRollback` | 第二个失败项写入时报错。原分片仍在运行，已处理数和待重试数均为 0。修正错误后，同一租约可重新提交。 |
-| `TestRetryAfterRestart` | 重启后，距到期还差 1 纳秒时无法领取。到期时取回失败项 `13` 和游标 `page-2`，重试成功后总数为 20。 |
+| [TestSharedEngines](../tests/integration/concurrency_test.go) | 两个引擎打开同一文件，合计完成 10 个分片、20 次分页处理和 10 次单条重试，最终成功 40 条。 |
+| [TestFile](../tests/integration/recovery_test.go) | 竞争领取、回收过期租约并提交第一页。关闭全部连接后重开，下一次领取仍能读到游标 `50` 和已处理数 50。 |
+| [TestCheckpointRollback](../driver/sqlite/checkpoint_test.go) | 第二个失败项写入时报错。原分片仍在运行，已处理数和待重试数均为 0。修正错误后，同一租约可重新提交。 |
+| [TestRetryAfterRestart](../tests/integration/recovery_test.go) | 重启后，距到期还差 1 纳秒时无法领取。到期时取回失败项 `13` 和游标 `page-2`，重试成功后总数为 20。 |
 
 ## 如何解释结果
 

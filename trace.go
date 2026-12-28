@@ -16,22 +16,10 @@ func NewTrace(ctx context.Context) context.Context {
 	return context.WithValue(ctx, traceKey{}, hex.EncodeToString(id[:]))
 }
 
-// TraceID 返回上下文中的追踪 ID。分片器、中间件和处理器可用它关联一次提交。
-// 上下文未设置追踪 ID 或恢复的旧记录缺少该字段时返回空字符串。
+// TraceID 返回上下文中的追踪 ID。分片器使用提交请求的 ID，每次领取工作后中间件和处理器共用新的执行 ID。
+// 上下文未设置追踪 ID 时返回空字符串。
 func TraceID(ctx context.Context) string {
 	id, _ := ctx.Value(traceKey{}).(string)
-	return id
-}
-
-func validTrace(id string) string {
-	if len(id) != 32 || id == "00000000000000000000000000000000" {
-		return ""
-	}
-	for _, c := range id {
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return ""
-		}
-	}
 	return id
 }
 

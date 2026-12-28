@@ -184,8 +184,8 @@ function renderJobs(jobs) {
       span.textContent=text
       return span
     }))
-    row.querySelector('details').hidden = !j.lastError && !j.traceId
-    row.querySelector('pre').textContent = [j.traceId && 'Trace ID  '+j.traceId,j.lastError && '错误码  '+j.lastError].filter(Boolean).join('\n')
+    row.querySelector('details').hidden = !j.lastError
+    row.querySelector('pre').textContent = j.lastError ? '错误码  '+j.lastError : ''
   }
 }
 function sync(faults) {

@@ -20,7 +20,7 @@ const (
 	codeUnknown  = "unknown"
 )
 
-// SafeErrorCode 只保留引擎已知的诊断码，空字符串表示无错误。旧记录中的其他文本统一映射为 unknown。
+// SafeErrorCode 只保留引擎已知的诊断码，空字符串表示无错误。未识别的文本统一映射为 unknown。
 func SafeErrorCode(code string) string {
 	switch code {
 	case "", codePanic, codeInvalid, codeCircuit, codeMissing, codeLease, codeTimeout, codeCanceled, codeFatal, codeRetry:
@@ -79,34 +79,49 @@ type logEvent struct {
 	count         int64
 }
 
-// 先启动消费协程，再启动日志生产者。只有全部生产者退出后，才能调用返回的函数关闭队列。
+// 消费协程与引擎一起启动。停机时先等待调度协程退出，再停止接收提交日志。
 func (e *Engine) startLogs() func() {
-	h := e.cfg.logger.Handler()
-	if h == slog.DiscardHandler {
+	queue := e.logs
+	if queue == nil {
 		return func() {}
 	}
-	e.logs = make(chan logEvent, logCapacity)
+	h := e.cfg.logger.Handler()
 	done := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		defer close(done)
-		for event := range e.logs {
+		for event := range queue {
 			if !event.write(ctx, h) {
 				e.logErrors.Add(1)
 			}
 		}
 	}()
 	return func() {
-		close(e.logs)
+		e.mu.Lock()
+		e.logs = nil
+		e.mu.Unlock()
+		close(queue)
 		cancel() // 通知处理器开始停机，写协程仍会消费剩余事件。
 		<-done
-		e.logs = nil
+	}
+}
+
+// SubmitJob 可以与停机并发。锁只保护队列交接，不在锁内读取时钟或调用日志处理器。
+func (e *Engine) logSubmission(ctx context.Context, id int64) {
+	if e.cfg.logger.Handler() == slog.DiscardHandler {
+		return
+	}
+	event := logEvent{at: e.cfg.clock.Now(), level: slog.LevelInfo, message: "job submitted",
+		scope: logScope{job: id, traceID: TraceID(ctx)}}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.logs != nil {
+		e.enqueue(event)
 	}
 }
 
 // 队列满时丢弃新事件并计数，避免慢日志写入阻塞 Worker、心跳和租约回收。
 func (e *Engine) enqueue(event logEvent) {
-	event.at = e.cfg.clock.Now()
 	select {
 	case e.logs <- event:
 	default:
@@ -118,12 +133,12 @@ func (e *Engine) logFailure(level slog.Level, event string, scope logScope, err 
 	if e.logs == nil {
 		return
 	}
-	e.enqueue(logEvent{level: level, message: event, scope: scope, code: ErrorCode(err)})
+	e.enqueue(logEvent{at: e.cfg.clock.Now(), level: level, message: event, scope: scope, code: ErrorCode(err)})
 }
 
 func (e *Engine) logReclaimed(n int64) {
 	if e.logs != nil {
-		e.enqueue(logEvent{level: slog.LevelInfo, message: "reclaimed slices", count: n})
+		e.enqueue(logEvent{at: e.cfg.clock.Now(), level: slog.LevelInfo, message: "reclaimed slices", count: n})
 	}
 }
 
@@ -140,7 +155,7 @@ func (event logEvent) write(ctx context.Context, h slog.Handler) (ok bool) {
 	record := slog.NewRecord(event.at, event.level, event.message, 0)
 	if event.count > 0 {
 		record.AddAttrs(slog.Int64("count", event.count))
-	} else {
+	} else if event.code != "" {
 		record.AddAttrs(slog.String("error_code", event.code))
 	}
 	scope := event.scope
@@ -150,8 +165,11 @@ func (event logEvent) write(ctx context.Context, h slog.Handler) (ok bool) {
 	if scope.worker != 0 {
 		record.AddAttrs(slog.Int("worker_id", scope.worker))
 	}
+	if scope.job != 0 {
+		record.AddAttrs(slog.Int64("job_id", scope.job))
+	}
 	if scope.lease.ID != 0 {
-		record.AddAttrs(slog.Int64("job_id", scope.job), slog.Int64("slice_id", scope.lease.ID),
+		record.AddAttrs(slog.Int64("slice_id", scope.lease.ID),
 			slog.Int64("lease_version", scope.lease.Version), slog.Int("attempt", scope.attempt))
 	}
 	return h.Handle(ctx, record) == nil

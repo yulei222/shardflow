@@ -14,7 +14,7 @@ import (
 	"time"
 
 	sf "github.com/yulei222/shardflow"
-	"github.com/yulei222/shardflow/store/memory"
+	"github.com/yulei222/shardflow/driver/memory"
 )
 
 type privateSplit struct{ err error }
@@ -96,6 +96,12 @@ func TestPrivateDiagnostics(t *testing.T) {
 				t.Fatalf("unexpected log attribute %s", key)
 			}
 		}
+		if event["msg"] == "job submitted" {
+			if event["job_id"] != float64(id) || event["trace_id"] == nil || event["error_code"] != nil {
+				t.Fatal("invalid submission metadata")
+			}
+			continue
+		}
 		if event["job_id"] != float64(id) || event["worker_id"] == nil || event["slice_id"] == nil || event["lease_version"] != float64(1) || event["attempt"] != float64(0) {
 			t.Fatal("missing execution metadata")
 		}
@@ -136,14 +142,15 @@ func TestBlockedLogAfterCommit(t *testing.T) {
 	ctx := t.Context()
 	opt, w := slowLogger(t)
 	defer close(w.release)
-	e := engine(t, memory.New(), func(_ context.Context, b sf.Batch) (sf.BatchResult, error) {
+	repo := memory.New()
+	e := engine(t, repo, func(_ context.Context, b sf.Batch) (sf.BatchResult, error) {
 		if b.Name == "bad" {
 			return sf.BatchResult{}, sf.Fatal(errors.New("private"))
 		}
 		return sf.BatchResult{Count: 1}, nil
 	}, sf.WithWorkers(1), sf.WithPollInterval(time.Millisecond), opt)
 	spec := sf.IDRangeSlicer{End: 1, Step: 1}
-	id, err := e.SubmitJob(ctx, "bad", spec)
+	id, err := repo.CreateJob(ctx, "bad", []sf.SliceSpec{{End: 1}}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,12 +181,23 @@ func TestLogOverflowAndDrain(t *testing.T) {
 	defer release()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(w, &buf), nil))
-	e := engine(t, memory.New(), func(context.Context, sf.Batch) (sf.BatchResult, error) {
+	repo := memory.New()
+	e := engine(t, repo, func(context.Context, sf.Batch) (sf.BatchResult, error) {
 		return sf.BatchResult{}, sf.Fatal(errors.New("private"))
 	}, sf.WithWorkers(1), sf.WithPollInterval(time.Millisecond), sf.WithLogger(logger))
-	submit(t, e)
+	// 直接发布到仓库，隔离本用例要计数的 Worker 日志。
+	if _, err := repo.CreateJob(ctx, "first", []sf.SliceSpec{{End: 1}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 	awaitSignal(t, w.entered) // 写协程已取走第一条事件，此时队列的 256 个位置均为空。
-	id, err := e.SubmitJob(ctx, "private-name", sf.IDRangeSlicer{End: 300, Step: 1})
+	specs, err := (sf.IDRangeSlicer{End: 300, Step: 1}).Split(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := repo.CreateJob(ctx, "private-name", specs, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +282,7 @@ func TestLogHandlerFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := e.Snapshot(ctx, 0, 1)
-	if err != nil || s.LogErrors != 3 || s.DroppedLogs != 0 || h.calls != 5 || bytes.Count(buf.Bytes(), []byte("\n")) != 1 || strings.Contains(buf.String(), "private") {
+	if err != nil || s.LogErrors != 3 || s.DroppedLogs != 0 || h.calls != 6 || bytes.Count(buf.Bytes(), []byte("\n")) != 2 || strings.Contains(buf.String(), "private") {
 		t.Fatal("handler failures must be counted and isolated", s, err)
 	}
 }
@@ -281,12 +299,13 @@ func TestBlockedLogAfterLeaseLoss(t *testing.T) {
 	opt, w := slowLogger(t)
 	defer close(w.release)
 	ctx := t.Context()
-	e := engine(t, failedRenewal{memory.New()}, func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
+	repo := failedRenewal{memory.New()}
+	e := engine(t, repo, func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
 		<-ctx.Done()
 		close(canceled)
 		return sf.BatchResult{}, ctx.Err()
 	}, sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second), opt)
-	if _, err := e.SubmitJob(ctx, "job", sf.IDRangeSlicer{End: 1, Step: 1}); err != nil {
+	if _, err := repo.CreateJob(ctx, "job", []sf.SliceSpec{{End: 1}}, c.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Start(ctx); err != nil {
@@ -317,7 +336,12 @@ func TestBlockedLogDuringReap(t *testing.T) {
 		<-ctx.Done()
 		return sf.BatchResult{}, ctx.Err()
 	}, sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second), opt)
-	submit(t, e)
+	if _, err := repo.CreateJob(ctx, "active", []sf.SliceSpec{{End: 1}}, c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 	until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 })
 	for i := 1; i <= 2; i++ {
 		c.advance(time.Second)
