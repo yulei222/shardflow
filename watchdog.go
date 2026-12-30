@@ -5,21 +5,21 @@ import (
 	"log/slog"
 )
 
-// 续租失败时先取消当前批次。业务回调可能忽略取消，因此仓库仍须拒绝过期提交。
-func (e *Engine) heartbeat(ctx context.Context, scope logScope, cancel context.CancelFunc) {
+// 正常停止时结束续租。续租失败交给执行方取消批次，并结合提交结果判断是否失去租约。
+func (e *Engine) heartbeat(ctx context.Context, lease Lease) error {
 	t := e.cfg.clock.NewTicker(e.cfg.ttl / 3)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-t.C():
-			if err := e.repository.Renew(ctx, scope.lease, e.cfg.clock.Now(), e.cfg.ttl); err != nil {
-				if ctx.Err() == nil {
-					cancel()
-					e.logFailure(slog.LevelWarn, "renew lease", scope, err)
+			if err := e.repository.Renew(ctx, lease, e.cfg.clock.Now(), e.cfg.ttl); err != nil {
+				// 停机或提交结束只解释本轮取消，不能掩盖同时返回的仓库异常。
+				if canceled := ctx.Err(); canceled != nil && soleCause(err, canceled) {
+					return nil
 				}
-				return
+				return err
 			}
 		}
 	}

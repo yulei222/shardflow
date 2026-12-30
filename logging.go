@@ -51,6 +51,9 @@ func ErrorCode(err error) string {
 	case errors.Is(err, context.Canceled):
 		return codeCanceled
 	case errors.As(err, &c):
+		if d, ok := c.cause.(diagnostic); ok {
+			return d.code
+		}
 		if c.fatal {
 			return codeFatal
 		}
@@ -130,7 +133,7 @@ func (e *Engine) enqueue(event logEvent) {
 }
 
 func (e *Engine) logFailure(level slog.Level, event string, scope logScope, err error) {
-	if e.logs == nil {
+	if err == nil || e.logs == nil {
 		return
 	}
 	e.enqueue(logEvent{at: e.cfg.clock.Now(), level: level, message: event, scope: scope, code: ErrorCode(err)})

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,18 @@ import (
 
 	sf "github.com/yulei222/shardflow"
 )
+
+// HTTP 和 SSE 均用十进制字符串传输任务 ID 和成功数，避免浏览器按浮点数解析时丢失精度。
+type jobView struct {
+	sf.Job
+	ID        int64 `json:"id,string"`
+	Processed int64 `json:"processed,string"`
+}
+
+func publicJob(j sf.Job) jobView {
+	j.Name = ""
+	return jobView{Job: j, ID: j.ID, Processed: j.Processed}
+}
 
 func (h handler) job(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -26,8 +39,7 @@ func (h handler) job(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "job unavailable")
 		return
 	}
-	j.Name = ""
-	respond(w, http.StatusOK, j)
+	respond(w, http.StatusOK, publicJob(j))
 }
 
 func (h handler) read(ctx context.Context, before int64, limit int) (frame, error) {
@@ -35,14 +47,11 @@ func (h handler) read(ctx context.Context, before int64, limit int) (frame, erro
 	if err != nil {
 		return frame{}, fmt.Errorf("snapshot: %w", err)
 	}
-	if snap.Jobs == nil {
-		snap.Jobs = []sf.Job{}
+	data := frame{Snapshot: snap, Jobs: make([]jobView, len(snap.Jobs))}
+	for i, j := range snap.Jobs {
+		data.Jobs[i] = publicJob(j)
 	}
-	// 列表和事件流共用这份快照，统一隐藏可能包含业务信息的任务名。
-	for i := range snap.Jobs {
-		snap.Jobs[i].Name = ""
-	}
-	data := frame{Snapshot: snap}
+	data.Snapshot.Jobs = nil // 事件流只保留已隐藏任务名的公开视图。
 	if h.demo != nil {
 		faults := h.demo.Faults()
 		data.Faults = &faults
@@ -59,25 +68,15 @@ func (h handler) page(jobsOnly bool) http.HandlerFunc {
 			return
 		}
 		for key, values := range q {
-			if len(values) != 1 || (key != "limit" && key != "before") {
-				problem(w, http.StatusBadRequest, "expected unique before and limit parameters")
+			if len(values) != 1 || values[0] == "" || (key != "limit" && key != "before") {
+				problem(w, http.StatusBadRequest, "expected unique non-empty before and limit parameters")
 				return
 			}
 		}
-		var before int64
-		if q.Has("before") {
-			before, err = strconv.ParseInt(q.Get("before"), 10, 64)
-		}
-		if err != nil || before < 0 {
-			problem(w, http.StatusBadRequest, "invalid cursor")
-			return
-		}
-		limit := 20
-		if q.Has("limit") {
-			limit, err = strconv.Atoi(q.Get("limit"))
-		}
-		if err != nil || limit < 1 || limit > 100 {
-			problem(w, http.StatusBadRequest, "invalid limit")
+		before, cursorErr := strconv.ParseInt(cmp.Or(q.Get("before"), "0"), 10, 64)
+		limit, limitErr := strconv.Atoi(cmp.Or(q.Get("limit"), "20"))
+		if cursorErr != nil || limitErr != nil || before < 0 || limit < 1 || limit > 100 {
+			problem(w, http.StatusBadRequest, "expected a non-negative cursor and a limit from 1 to 100")
 			return
 		}
 		data, err := h.read(r.Context(), before, limit)

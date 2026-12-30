@@ -58,10 +58,7 @@ func TestCapacity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.Start(ctx); err != nil {
-			t.Fatal(err)
-		}
-		defer e.Stop(context.Background())
+		startEngine(t, ctx, e)
 		select {
 		case <-ctx.Done():
 			t.Fatalf("remaining=%d: %v", counted.remaining.Load(), ctx.Err())

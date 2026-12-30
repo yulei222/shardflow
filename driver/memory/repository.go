@@ -6,6 +6,7 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -20,12 +21,11 @@ type record struct {
 
 // TaskRepository 用同一把锁维护任务列表、就绪堆和运行中的租约，可由多个引擎并发共享。
 type TaskRepository struct {
-	mu      sync.Mutex
-	jobs    []*record
-	lastJob int64
-	nextID  int64
-	ready   queue
-	running map[int64]*sf.Slice
+	mu              sync.Mutex
+	jobs            []*record
+	lastJob, nextID int64
+	ready           queue
+	running         map[int64]*sf.Slice
 }
 
 var _ sf.HistoryPruner = (*TaskRepository)(nil)
@@ -33,6 +33,23 @@ var _ sf.TaskRepository = (*TaskRepository)(nil)
 
 // New 创建空的任务状态仓库。需要协调执行的引擎必须共用同一实例。
 func New() *TaskRepository { return &TaskRepository{running: make(map[int64]*sf.Slice)} }
+
+// lock 仅在成功时交由调用方解锁。锁内只检查取消通道，避免调用外部上下文的方法。
+// 一旦通过检查，整次操作在同一临界区内完成，不因途中取消而留下部分写入。
+func (m *TaskRepository) lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := ctx.Done()
+	m.mu.Lock()
+	select {
+	case <-done:
+		m.mu.Unlock()
+		return ctx.Err()
+	default:
+		return nil
+	}
+}
 
 func (m *TaskRepository) add(r *record, s *sf.Slice) {
 	m.nextID++
@@ -45,25 +62,23 @@ func (m *TaskRepository) add(r *record, s *sf.Slice) {
 
 // CreateJob 在同一临界区发布任务和所有原分片，其他 Worker 只能看到完整任务。
 func (m *TaskRepository) CreateJob(ctx context.Context, name string, specs []sf.SliceSpec, now time.Time) (int64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, fmt.Errorf("create: %w", err)
-	}
 	if err := sf.ValidateJob(name, specs); err != nil {
 		return 0, err
 	}
 	if !sf.ValidUnixNano(now) {
 		return 0, sf.ErrInvalid
 	}
-	m.mu.Lock()
+	if err := m.lock(ctx); err != nil {
+		return 0, fmt.Errorf("create: %w", err)
+	}
 	defer m.mu.Unlock()
 	m.lastJob++
-	id := m.lastJob
-	r := &record{job: sf.Job{ID: id, Name: name, CreatedAt: now, Total: int64(len(specs))}}
+	r := &record{job: sf.Job{ID: m.lastJob, Name: name, CreatedAt: now, Total: int64(len(specs))}}
 	for _, spec := range specs {
-		m.add(r, &sf.Slice{JobID: id, Name: name, Spec: spec, Status: sf.Pending, ReadyAt: now})
+		m.add(r, &sf.Slice{JobID: r.job.ID, Name: name, Spec: spec, Status: sf.Pending, ReadyAt: now})
 	}
 	m.jobs = append(m.jobs, r)
-	return id, nil
+	return r.job.ID, nil
 }
 
 // Claim 将堆顶已就绪的记录移入运行表，递增版本并返回副本。无可领取记录时返回 ErrNoAvailableSlice。
@@ -71,10 +86,9 @@ func (m *TaskRepository) Claim(ctx context.Context, now time.Time, ttl time.Dura
 	if err := sf.ValidateLeaseTime(now, ttl); err != nil {
 		return sf.Slice{}, err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return sf.Slice{}, fmt.Errorf("claim: %w", err)
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.ready) == 0 || m.ready[0].ReadyAt.After(now) {
 		return sf.Slice{}, sf.ErrNoAvailableSlice
@@ -101,10 +115,9 @@ func (m *TaskRepository) Renew(ctx context.Context, l sf.Lease, now time.Time, t
 	if err := sf.ValidateLeaseTime(now, ttl); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return fmt.Errorf("renew: %w", err)
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.owned(l, now)
 	if s == nil {
@@ -122,21 +135,26 @@ func (m *TaskRepository) Commit(ctx context.Context, l sf.Lease, now time.Time, 
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := m.owned(l, now)
 	if s == nil {
 		return sf.ErrLeaseLost
 	}
-	if s.ItemID != "" && len(c.Items) > 0 {
+	if s.ItemID != "" && (len(c.Items) > 0 ||
+		(c.Status == sf.Succeeded && c.Processed != 1) || (c.Status != sf.Succeeded && c.Processed != 0)) {
 		return sf.ErrInvalid
 	}
 	// 失败项需要从发生故障的那一页重新取数，必须先复制原游标再推进父记录。
 	i, _ := m.position(s.JobID)
 	r := m.jobs[i]
+	// 任务总量包含所有分片与单条重试，必须在发布任何子项前检查。
+	if c.Processed > math.MaxInt64-r.job.Processed {
+		return sf.ErrProgressOverflow
+	}
+	r.job.Processed += c.Processed
 	for _, item := range c.Items {
 		m.add(r, &sf.Slice{JobID: s.JobID, Name: s.Name, Spec: s.Spec, Cursor: s.Cursor,
 			ItemID: item.ID, Attempt: 1, ReadyAt: item.ReadyAt, Status: item.Status, LastError: sf.SafeErrorCode(item.Reason)})
@@ -156,10 +174,9 @@ func (m *TaskRepository) Reap(ctx context.Context, now time.Time) (int64, error)
 	if !sf.ValidUnixNano(now) {
 		return 0, sf.ErrInvalid
 	}
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return 0, fmt.Errorf("reap: %w", err)
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	var count int64
 	for id, s := range m.running {
@@ -177,29 +194,23 @@ func (m *TaskRepository) Reap(ctx context.Context, now time.Time) (int64, error)
 func (r *record) summary() sf.Job {
 	j := r.job
 	for _, s := range r.slices {
-		j.Processed += s.Processed
 		if s.LastError != "" {
 			j.LastError = s.LastError
 		}
-		if s.ItemID != "" {
-			switch s.Status {
-			case sf.Succeeded:
-				j.RetrySucceeded++
-			case sf.Failed:
-				j.RetryFailed++
-			default:
-				j.RetryPending++
-			}
-			continue
-		}
-		switch s.Status {
-		case sf.Pending:
+		switch {
+		case s.ItemID != "" && s.Status == sf.Succeeded:
+			j.RetrySucceeded++
+		case s.ItemID != "" && s.Status == sf.Failed:
+			j.RetryFailed++
+		case s.ItemID != "":
+			j.RetryPending++
+		case s.Status == sf.Pending:
 			j.Pending++
-		case sf.Running:
+		case s.Status == sf.Running:
 			j.Running++
-		case sf.Succeeded:
+		case s.Status == sf.Succeeded:
 			j.Succeeded++
-		case sf.Failed:
+		case s.Status == sf.Failed:
 			j.Failed++
 		}
 	}
@@ -213,10 +224,9 @@ func (m *TaskRepository) position(id int64) (int, bool) {
 
 // Job 汇总原分片与单条重试的当前进度。任务不存在或已清理时返回 ErrJobNotFound。
 func (m *TaskRepository) Job(ctx context.Context, id int64) (sf.Job, error) {
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return sf.Job{}, fmt.Errorf("job: %w", err)
 	}
-	m.mu.Lock()
 	defer m.mu.Unlock()
 	i, found := m.position(id)
 	if !found {
@@ -227,13 +237,12 @@ func (m *TaskRepository) Job(ctx context.Context, id int64) (sf.Job, error) {
 
 // Jobs 按 ID 降序返回最多 limit 个任务。before 为 0 时从最新开始，否则仅返回更小的 ID。
 func (m *TaskRepository) Jobs(ctx context.Context, before int64, limit int) ([]sf.Job, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("jobs: %w", err)
-	}
 	if limit < 1 || before < 0 {
 		return nil, sf.ErrInvalid
 	}
-	m.mu.Lock()
+	if err := m.lock(ctx); err != nil {
+		return nil, fmt.Errorf("jobs: %w", err)
+	}
 	defer m.mu.Unlock()
 	end := len(m.jobs)
 	if before > 0 {
@@ -252,11 +261,10 @@ func (m *TaskRepository) PruneCompleted(ctx context.Context, before time.Time, l
 	if err := sf.ValidatePrune(before, limit); err != nil {
 		return 0, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := ctx.Err(); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return 0, fmt.Errorf("prune: %w", err)
 	}
+	defer m.mu.Unlock()
 	n := 0
 	m.jobs = slices.DeleteFunc(m.jobs, func(r *record) bool {
 		if n == limit || !r.job.CreatedAt.Before(before) || !r.summary().Done() {

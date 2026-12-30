@@ -177,7 +177,7 @@ function renderJobs(jobs) {
     tag.className = 'tag '+(running?'active':failed?'warn':'')
     tag.textContent = running?(done===j.total?'重试中':'执行中'):failed?'存在失败':'已完成'
     row.querySelector('.bar').style.width = done/j.total*100+'%'
-    const stats = ['分片 '+done+'/'+j.total,'成功 '+fmt(j.processed)+' 条','失败分片 '+j.failed,
+    const stats = ['分片 '+done+'/'+j.total,'成功 '+fmt(BigInt(j.processed))+' 条','失败分片 '+j.failed,
       '待重试 '+j.retryPending,'重试成功 '+j.retrySucceeded,'失败项 '+j.retryFailed]
     row.querySelector('.stats').replaceChildren(...stats.map(text=>{
       const span=document.createElement('span')

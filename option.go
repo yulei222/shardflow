@@ -16,7 +16,8 @@ type config struct {
 // Option 在 [New] 构建引擎时设置参数。
 type Option func(*config)
 
-// WithWorkers 设置并发执行上限，须为正数，默认 4。普通页和单条重试共享这组 Worker。
+// WithWorkers 设置普通页和单条重试共享的并发数，默认 4。须满足 1 ≤ n < math.MaxInt32。
+// 每个 Worker 启动一个协程，宿主还应根据内存和下游容量限制并发数。
 func WithWorkers(n int) Option { return func(c *config) { c.workers = n } }
 
 // WithLeaseTTL 设置租约有效期，默认 30 秒。心跳和回收周期均为有效期的三分之一，至少 1 纳秒。

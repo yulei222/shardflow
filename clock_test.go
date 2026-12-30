@@ -8,9 +8,10 @@ import (
 )
 
 type fakeClock struct {
-	mu      sync.Mutex
-	now     time.Time
-	tickers map[*fakeTicker]time.Time
+	mu          sync.Mutex
+	now         time.Time
+	tickers     map[*fakeTicker]time.Time
+	tickOnStart bool // 需要同步到首次续租时，注册定时器就发送一次唤醒。
 }
 type fakeTicker struct {
 	clock    *fakeClock
@@ -30,6 +31,9 @@ func (c *fakeClock) NewTicker(d time.Duration) sf.Ticker {
 	defer c.mu.Unlock()
 	t := &fakeTicker{c, d, make(chan time.Time, 1)}
 	c.tickers[t] = c.now.Add(d)
+	if c.tickOnStart {
+		t.ch <- c.now
+	}
 	return t
 }
 func (t *fakeTicker) C() <-chan time.Time { return t.ch }

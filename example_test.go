@@ -29,7 +29,7 @@ func ExampleEngine() {
 		fmt.Println(err)
 		return
 	}
-	defer engine.Stop(context.Background())
+	defer func() { _ = engine.Stop(context.Background()) }()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
 	for {

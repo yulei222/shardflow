@@ -15,7 +15,6 @@ import (
 
 	sf "github.com/yulei222/shardflow"
 	"github.com/yulei222/shardflow/dashboard"
-	"github.com/yulei222/shardflow/driver/sqlite"
 )
 
 // 让提交端只负责发布，确保关闭连接前任务不会被本进程抢走。
@@ -43,11 +42,7 @@ func TestHTTPTraceAcrossRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "jobs.db")
-	a, err := sqlite.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
+	a := open(t, path)
 	var logs bytes.Buffer
 	logger := sf.WithLogger(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	producer, err := sf.New(publisher{a}, sf.BatchHandlerFunc(func(context.Context, sf.Batch) (sf.BatchResult, error) {
@@ -75,11 +70,7 @@ func TestHTTPTraceAcrossRestart(t *testing.T) {
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := sqlite.Open(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
+	b := open(t, path)
 	seen := make(chan string, 2)
 	run, err := sf.New(b, sf.BatchHandlerFunc(func(ctx context.Context, b sf.Batch) (sf.BatchResult, error) {
 		select {
@@ -95,10 +86,7 @@ func TestHTTPTraceAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := run.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	defer run.Stop(context.Background())
+	startEngine(t, ctx, run)
 	ids := map[string]bool{id: true}
 	for range 2 {
 		select {
@@ -120,7 +108,10 @@ func TestHTTPTraceAcrossRestart(t *testing.T) {
 	if get.Code != http.StatusOK {
 		t.Fatal(get.Code)
 	}
-	var result sf.Job
+	var result struct {
+		ID          int64 `json:"id,string"`
+		RetryFailed int64 `json:"retryFailed"`
+	}
 	if err := json.Unmarshal(get.Body.Bytes(), &result); err != nil || result.ID != 1 || result.RetryFailed != 1 {
 		t.Fatal("unexpected task state", result, err)
 	}

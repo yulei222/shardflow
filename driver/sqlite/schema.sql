@@ -2,7 +2,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    total INTEGER NOT NULL
+    total INTEGER NOT NULL,
+    processed INTEGER NOT NULL DEFAULT 0 CHECK (typeof(processed) = 'integer' AND processed >= 0)
 );
 
 CREATE TABLE IF NOT EXISTS slices (
@@ -17,7 +18,7 @@ CREATE TABLE IF NOT EXISTS slices (
     ready_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL DEFAULT 0,
     version INTEGER NOT NULL DEFAULT 0,
-    processed INTEGER NOT NULL DEFAULT 0,
+    processed INTEGER NOT NULL DEFAULT 0 CHECK (typeof(processed) = 'integer' AND processed >= 0),
     last_error TEXT NOT NULL DEFAULT ''
 );
 

@@ -49,8 +49,9 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 相对地址由客户端基于原始请求解析，可保留 http.StripPrefix 移除的挂载前缀。
-	w.Header().Set("Location", "jobs/"+strconv.FormatInt(id, 10))
-	respond(w, http.StatusCreated, map[string]int64{"id": id})
+	key := strconv.FormatInt(id, 10)
+	w.Header().Set("Location", "jobs/"+key)
+	respond(w, http.StatusCreated, map[string]string{"id": key})
 }
 
 func (h handler) faults(w http.ResponseWriter, r *http.Request) {

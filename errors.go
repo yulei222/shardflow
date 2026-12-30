@@ -3,6 +3,7 @@ package shardflow
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 var (
@@ -14,6 +15,9 @@ var (
 	ErrJobNotFound = errors.New("shardflow: job not found")
 	// ErrInvalid 表示传入参数或回调结果不符合约定。
 	ErrInvalid = errors.New("shardflow: invalid argument")
+	// ErrProgressOverflow 表示本次增量会使任务成功总数超出 int64。驱动拒绝整个检查点并保留原租约。
+	// 使用 errors.Is 也可匹配 [ErrInvalid]。
+	ErrProgressOverflow = fmt.Errorf("shardflow: progress overflow: %w", ErrInvalid)
 	// ErrStarted 表示该引擎已经启动过。
 	ErrStarted = errors.New("shardflow: engine already started")
 	// ErrCircuitOpen 表示熔断器拦截了本次调用，重试仍会消耗预算。
@@ -22,11 +26,45 @@ var (
 	ErrCallbackPanic = errors.New("shardflow: callback panic")
 )
 
-// 保留 errors.Is 和 errors.As 的判断能力，同时避免格式化业务错误原文。
-type privateCause struct{ cause error }
+// 只有单一错误链才允许省略告警或补写终态。组合错误可能还包含回滚失败等独立故障。
+func soleCause(err, target error) bool {
+	type multiError interface{ Unwrap() []error }
+	return errors.Is(err, target) && !errors.As(err, new(multiError))
+}
 
-func (e privateCause) Error() string { return ErrorCode(e.cause) }
-func (e privateCause) Unwrap() error { return e.cause }
+// 分类前检查空接收者。所有分支共享遍历上限，防止循环解包或过深递归拖住 Worker。
+func invalidCause(err error) bool {
+	remaining := 1024
+	var bad func(error) bool
+	bad = func(err error) bool {
+		remaining--
+		if remaining < 0 || isNil(err) {
+			return true
+		}
+		if group, ok := err.(interface{ Unwrap() []error }); ok {
+			return slices.ContainsFunc(group.Unwrap(), bad)
+		}
+		child := errors.Unwrap(err)
+		return child != nil && bad(child)
+	}
+	return bad(err)
+}
+
+// 对外返回的错误保留原始链，Worker 内部只保留诊断码，不再调用业务错误的方法。
+type diagnostic struct {
+	code  string
+	cause error
+}
+
+var _ error = diagnostic{}
+
+func (d diagnostic) Error() string { return d.code }
+func (d diagnostic) Unwrap() error { return d.cause }
+
+func redact(cause error) (err error) {
+	defer recoverCallback(&err)
+	return diagnostic{code: ErrorCode(cause), cause: cause}
+}
 
 type classified struct {
 	cause error

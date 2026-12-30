@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"math"
 	"time"
@@ -17,13 +18,21 @@ func (s *TaskRepository) CreateJob(ctx context.Context, name string, specs []sf.
 	if !sf.ValidUnixNano(now) {
 		return 0, sf.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var id int64
+	err := s.write(ctx, "job", func(tx *sql.Tx) error {
+		var err error
+		id, err = insertJob(ctx, tx, name, specs, now)
+		return err
+	})
 	if err != nil {
-		return 0, fmt.Errorf("begin job: %w", err)
+		return 0, err
 	}
-	defer tx.Rollback()
+	return id, nil
+}
+
+func insertJob(ctx context.Context, tx *sql.Tx, name string, specs []sf.SliceSpec, now time.Time) (int64, error) {
 	result, err := tx.ExecContext(ctx, "INSERT INTO jobs(name,created_at,total) VALUES(?,?,?)", name, now.UnixNano(), len(specs))
-	if err != nil {
+	if err := checkOne(result, err); err != nil {
 		return 0, fmt.Errorf("insert job: %w", err)
 	}
 	id, err := result.LastInsertId()
@@ -35,14 +44,11 @@ func (s *TaskRepository) CreateJob(ctx context.Context, name string, specs []sf.
 	if err != nil {
 		return 0, fmt.Errorf("prepare slices: %w", err)
 	}
-	defer stmt.Close()
+	defer func() { _ = stmt.Close() }()
 	for _, spec := range specs {
-		if _, err := stmt.ExecContext(ctx, id, spec.Start, spec.End, sf.Pending, now.UnixNano()); err != nil {
+		if err := checkOne(stmt.ExecContext(ctx, id, spec.Start, spec.End, sf.Pending, now.UnixNano())); err != nil {
 			return 0, fmt.Errorf("insert slice: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("publish job: %w", err)
 	}
 	return id, nil
 }
@@ -84,14 +90,14 @@ func (s *TaskRepository) page(ctx context.Context, lo, hi int64, limit int) ([]s
  SUM(CASE WHEN s.item_id<>'' AND s.status IN ('pending','running') THEN 1 ELSE 0 END),
  SUM(CASE WHEN s.item_id<>'' AND s.status='succeeded' THEN 1 ELSE 0 END),
  SUM(CASE WHEN s.item_id<>'' AND s.status='failed' THEN 1 ELSE 0 END),
- SUM(s.processed),
+ j.processed,
  COALESCE((SELECT x.last_error FROM slices x WHERE x.job_id=j.id AND x.last_error<>'' ORDER BY x.id DESC LIMIT 1),'')
- FROM (SELECT id,name,created_at,total FROM jobs j WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT ?) j
- JOIN slices s ON s.job_id=j.id GROUP BY j.id,j.name,j.created_at,j.total ORDER BY j.id DESC`, lo, hi, limit)
+ FROM (SELECT id,name,created_at,total,processed FROM jobs j WHERE id BETWEEN ? AND ? ORDER BY id DESC LIMIT ?) j
+ JOIN slices s ON s.job_id=j.id GROUP BY j.id,j.name,j.created_at,j.total,j.processed ORDER BY j.id DESC`, lo, hi, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query jobs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // 遍历结束后统一检查 rows.Err。
 	out := make([]sf.Job, 0)
 	for rows.Next() {
 		var j sf.Job

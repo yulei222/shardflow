@@ -58,7 +58,7 @@ func CircuitBreakerMiddleware(threshold int, cooldown time.Duration, clocks ...C
 	if len(clocks) == 1 {
 		clock = clocks[0]
 	}
-	if len(clocks) > 1 || clock == nil || threshold <= 0 || cooldown <= 0 {
+	if len(clocks) > 1 || isNil(clock) || threshold <= 0 || cooldown <= 0 {
 		return nil
 	}
 	return func(next BatchHandler) BatchHandler {

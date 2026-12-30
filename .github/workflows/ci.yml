@@ -17,8 +17,19 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ matrix.go }}
-      - run: make check
-      - run: make race
+      - run: make verify
+      - uses: golangci/golangci-lint-action@v8
+        if: matrix.go == '1.24.x'
+        with:
+          version: v2.8.0
+          args: ./...
+      - run: go test -race -count=3 -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-go-${{ matrix.go }}
+          path: coverage.out
+          if-no-files-found: error
       - run: CGO_ENABLED=0 make test
       - run: make demo
       - run: make capacity

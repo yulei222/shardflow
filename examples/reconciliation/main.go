@@ -62,7 +62,7 @@ func run(ctx context.Context) error {
 	if err := e.Start(ctx); err != nil {
 		return fmt.Errorf("start engine: %w", err)
 	}
-	defer e.Stop(context.Background())
+	defer func() { _ = e.Stop(context.WithoutCancel(ctx)) }()
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	id, err := e.SubmitJob(ctx, "ledger", sf.DateRangeSlicer{Start: start, End: start.AddDate(0, 0, 7), Step: 24 * time.Hour})
 	if err != nil {
@@ -92,8 +92,9 @@ func run(ctx context.Context) error {
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := run(ctx); err != nil {
+	err := run(ctx)
+	cancel()
+	if err != nil {
 		slog.Error("reconciliation", "error_code", sf.ErrorCode(err))
 		os.Exit(1)
 	}

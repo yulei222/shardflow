@@ -18,11 +18,19 @@ func (s *TaskRepository) PruneCompleted(ctx context.Context, before time.Time, l
 	if !s.prunable {
 		return 0, ErrPruneUnsupported
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var n int
+	err := s.write(ctx, "prune", func(tx *sql.Tx) error {
+		var err error
+		n, err = prune(ctx, tx, before, limit)
+		return err
+	})
 	if err != nil {
-		return 0, fmt.Errorf("begin prune: %w", err)
+		return 0, err
 	}
-	defer tx.Rollback()
+	return n, nil
+}
+
+func prune(ctx context.Context, tx *sql.Tx, before time.Time, limit int) (int, error) {
 	// 只认可建表模板中首列 ID 的自增声明，避免将其他列或注释中的关键字误判为主键约束。
 	var protected int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema
@@ -42,12 +50,11 @@ func (s *TaskRepository) PruneCompleted(ctx context.Context, before time.Time, l
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slices WHERE job_id=?", id); err != nil {
 			return 0, fmt.Errorf("prune work: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM jobs WHERE id=?", id); err != nil {
+		// 明细数量不固定。确认全部清空后才能移除任务，任一删除被跳过都要回滚整批。
+		if err := checkOne(tx.ExecContext(ctx, `DELETE FROM jobs WHERE id=?
+			AND NOT EXISTS (SELECT 1 FROM slices WHERE job_id=?)`, id, id)); err != nil {
 			return 0, fmt.Errorf("prune job: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit prune: %w", err)
 	}
 	return len(ids), nil
 }
@@ -60,7 +67,7 @@ func completed(ctx context.Context, tx *sql.Tx, before time.Time, limit int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("select terminal jobs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }() // 遍历结束后统一检查 rows.Err。
 	var ids []int64
 	for rows.Next() {
 		var id int64

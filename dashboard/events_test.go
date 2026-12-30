@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	sf "github.com/yulei222/shardflow"
 	"github.com/yulei222/shardflow/dashboard"
 	"github.com/yulei222/shardflow/driver/memory"
 )
@@ -31,6 +30,19 @@ func (s *stream) Flush() {
 	if s.frames == 2 {
 		s.cancel()
 	}
+}
+
+func firstEvent(t *testing.T, h http.Handler) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	w := &stream{ResponseRecorder: httptest.NewRecorder(), cancel: cancel, frames: 1}
+	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/events", nil))
+	data, ok := strings.CutPrefix(w.Body.String(), "data: ")
+	if !ok {
+		t.Fatal("missing event")
+	}
+	return data
 }
 
 func TestEvents(t *testing.T) {
@@ -55,7 +67,10 @@ func TestEvents(t *testing.T) {
 	}
 	for _, frame := range strings.Split(strings.TrimSuffix(w.Body.String(), "\n\n"), "\n\n") {
 		checkLogMetrics(frame)
-		var snap sf.Snapshot
+		var snap struct {
+			Workers int
+			Jobs    []httpJob
+		}
 		if !strings.HasPrefix(frame, "data: ") || json.Unmarshal([]byte(strings.TrimPrefix(frame, "data: ")), &snap) != nil || snap.Workers != 4 || snap.Jobs == nil {
 			t.Fatal(frame)
 		}

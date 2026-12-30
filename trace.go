@@ -12,7 +12,7 @@ type traceKey struct{}
 // NewTrace 返回带有新随机追踪 ID 的子上下文。每次调用都会生成新 ID，不沿用客户端请求头。
 func NewTrace(ctx context.Context) context.Context {
 	var id [16]byte
-	rand.Read(id[:])
+	_, _ = rand.Read(id[:]) // Go 1.24 起 Read 保证填满且不返回错误。
 	return context.WithValue(ctx, traceKey{}, hex.EncodeToString(id[:]))
 }
 

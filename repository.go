@@ -15,7 +15,8 @@ type TaskRepository interface {
 	Claim(ctx context.Context, now time.Time, ttl time.Duration) (Slice, error)
 	// Renew 将当前租约延长至 now 加 ttl，失去执行权时返回 [ErrLeaseLost]。
 	Renew(ctx context.Context, lease Lease, now time.Time, ttl time.Duration) error
-	// Commit 在一次原子操作中更新父记录并写入所有失败项，失去执行权时返回 [ErrLeaseLost]。
+	// Commit 原子更新任务成功总数、工作记录和全部失败项。
+	// 失去执行权返回 [ErrLeaseLost]，成功总数超出 int64 返回 [ErrProgressOverflow]。
 	Commit(ctx context.Context, lease Lease, now time.Time, change Checkpoint) error
 	// Reap 将到期租约对应的工作重新置为待领取，返回回收数量。
 	Reap(ctx context.Context, now time.Time) (int64, error)

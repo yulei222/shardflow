@@ -3,7 +3,7 @@ package shardflow
 import "time"
 
 // FailedItem 与父分片的检查点在同一原子操作中写入。
-// 永久错误或禁用重试时，Status 直接设为 [Failed]，否则设为 [Pending]，到达 ReadyAt 后可独立领取。
+// 永久错误、禁用重试或退避后无法表示租约时间时直接设为 [Failed]。其余设为 [Pending]，到达 ReadyAt 后可独立领取。
 // Reason 只应保存 [ErrorCode] 返回的诊断码。
 type FailedItem struct {
 	ID      string
@@ -24,7 +24,7 @@ type Checkpoint struct {
 	Items     []FailedItem
 }
 
-// Validate 检查状态、计数、调度时间和失败项。仓库还需校验租约并禁止重试项派生新的重试项。
+// Validate 检查通用字段。仓库另验租约。单条重试禁止派生子项，成功时 Processed 必须为 1，否则为 0。
 func (c Checkpoint) Validate() error {
 	if c.Attempt < 0 || c.Processed < 0 || (c.Status != Pending && c.Status != Succeeded && c.Status != Failed) {
 		return invalid("checkpoint")

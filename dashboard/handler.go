@@ -4,6 +4,7 @@ package dashboard
 import (
 	_ "embed"
 	"net/http"
+	"reflect"
 	"runtime/trace"
 
 	sf "github.com/yulei222/shardflow"
@@ -19,8 +20,9 @@ type handler struct {
 
 type frame struct {
 	sf.Snapshot
-	MaxItems int64   `json:"maxItems,omitempty"`
-	Faults   *Faults `json:"faults,omitempty"`
+	Jobs     []jobView `json:"jobs"`
+	MaxItems int64     `json:"maxItems,omitempty"`
+	Faults   *Faults   `json:"faults,omitempty"`
 }
 
 // NewHandler 创建只读面板，宿主负责鉴权和访问控制。
@@ -28,13 +30,19 @@ func NewHandler(engine *sf.Engine) http.Handler {
 	return NewSandboxHandler(engine, nil)
 }
 
-// NewSandboxHandler 在 demo 非 nil 时开放任务提交和故障注入接口，仅用于受控演示环境。
+// NewSandboxHandler 仅在受控演示环境开放任务提交和故障注入。demo 为 nil（含带类型的 nil）时保持只读。
 func NewSandboxHandler(engine *sf.Engine, demo Sandbox) http.Handler {
+	switch v := reflect.ValueOf(demo); v.Kind() {
+	case reflect.Pointer, reflect.Func, reflect.Chan, reflect.Map, reflect.Slice:
+		if v.IsNil() {
+			demo = nil
+		}
+	}
 	h := handler{engine, demo}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(index)
+		_, _ = w.Write(index)
 	})
 	mux.HandleFunc("/api/snapshot", resource(h.page(false), "", nil))
 	mux.HandleFunc("/api/events", resource(h.events, "", nil))
@@ -69,11 +77,12 @@ func resource(read http.HandlerFunc, method string, write http.HandlerFunc) http
 		allow += ", " + method
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		switch {
+		case r.Method == http.MethodGet || r.Method == http.MethodHead:
 			read(w, r)
-		} else if write != nil && r.Method == method {
+		case write != nil && r.Method == method:
 			write(w, r)
-		} else {
+		default:
 			w.Header().Set("Allow", allow)
 			problem(w, http.StatusMethodNotAllowed, "method not allowed for this resource")
 		}

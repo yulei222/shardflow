@@ -7,7 +7,7 @@
 <text x="42" y="42" text-anchor="start" font-size="16" font-weight="700" fill="#006e64" font-family="Menlo, Consolas, monospace">SHARDFLOW    /    v0.1.0</text>
 <text x="1158" y="42" text-anchor="end" font-size="16" font-weight="600" fill="#52687a" font-family="Menlo, Consolas, monospace">02  /  DATA MODEL</text>
 <text x="42" y="89" text-anchor="start" font-size="32" font-weight="700" fill="#132f43">SQLite 数据库设计</text>
-<rect x="40" y="124" width="468" height="215" rx="13" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
+<rect x="40" y="124" width="468" height="250" rx="13" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
 <rect x="40" y="124" width="468" height="60" rx="11" fill="#2257a5" stroke="#2257a5" stroke-width="1.4"/>
 <text x="60" y="162" text-anchor="start" font-size="24" font-weight="700" fill="#ffffff" font-family="Menlo, Consolas, monospace">jobs</text>
 <text x="488" y="161" text-anchor="end" font-size="17" font-weight="500" fill="#ffffff">任务</text>
@@ -26,6 +26,9 @@
 <text x="58" y="317" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">total</text>
 <text x="216" y="317" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
 <text x="490" y="317" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">原分片数</text>
+<text x="58" y="352" text-anchor="start" font-size="17" font-weight="600" fill="#132f43" font-family="Menlo, Consolas, monospace">processed</text>
+<text x="216" y="352" text-anchor="start" font-size="15" font-weight="500" fill="#52687a" font-family="Menlo, Consolas, monospace">INTEGER</text>
+<text x="490" y="352" text-anchor="end" font-size="16" font-weight="400" fill="#52687a">任务成功总数</text>
 <rect x="614" y="124" width="546" height="531" rx="13" fill="#ffffff" stroke="#cbd9e3" stroke-width="1.4"/>
 <rect x="614" y="124" width="546" height="60" rx="11" fill="#006e64" stroke="#006e64" stroke-width="1.4"/>
 <text x="634" y="162" text-anchor="start" font-size="24" font-weight="700" fill="#ffffff" font-family="Menlo, Consolas, monospace">slices</text>
@@ -94,6 +97,6 @@
 <rect x="40" y="681" width="1120" height="130" rx="12" fill="#eaf1fb" stroke="#ccdaeb" stroke-width="1.4"/>
 <text x="62" y="716" text-anchor="start" font-size="19" font-weight="700" fill="#2257a5">读图说明</text>
 <text x="62" y="750" text-anchor="start" font-size="17" font-weight="400" fill="#132f43">item_id 为空代表原分片，非空代表单条重试。两者共享 job_id，表中没有父分片外键。</text>
-<text x="62" y="783" text-anchor="start" font-size="17" font-weight="400" fill="#132f43">两个主键均使用 AUTOINCREMENT。时间使用 Unix 纳秒，任务进度由工作记录聚合。</text>
+<text x="62" y="783" text-anchor="start" font-size="17" font-weight="400" fill="#132f43">两个主键均使用 AUTOINCREMENT。时间使用 Unix 纳秒。任务成功总数与明细在同一事务中累计。</text>
 </g>
 </svg>

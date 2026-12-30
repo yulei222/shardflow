@@ -39,6 +39,18 @@ func drivers(t *testing.T, run func(*testing.T, repository)) {
 	t.Run("sqlite", func(t *testing.T) { run(t, open(t, ":memory:")) })
 }
 
+func startEngine(t *testing.T, ctx context.Context, e *sf.Engine) {
+	t.Helper()
+	if err := e.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := e.Stop(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func waitJob(t *testing.T, ctx context.Context, e *sf.Engine, id int64) sf.Job {
 	t.Helper()
 	tick := time.NewTicker(time.Millisecond)

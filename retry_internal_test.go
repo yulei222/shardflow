@@ -1,10 +1,23 @@
 package shardflow
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
 )
+
+func TestRetryAtUnixNanoLimit(t *testing.T) {
+	e := Engine{cfg: config{retries: 1, base: time.Nanosecond, cap: time.Nanosecond, ttl: 3 * time.Nanosecond}}
+	limit := time.Unix(0, math.MaxInt64).Add(-e.cfg.ttl)
+	err := errors.New("offline")
+	if status, due := e.retryAt(limit.Add(-time.Nanosecond), 0, err); status != Pending || !due.Equal(limit) {
+		t.Fatal(status, due)
+	}
+	if status, due := e.retryAt(limit, 0, err); status != Failed || !due.Equal(limit) {
+		t.Fatal(status, due)
+	}
+}
 
 func TestBackoffBounds(t *testing.T) {
 	for _, tc := range []struct {

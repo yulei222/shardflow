@@ -36,10 +36,7 @@ func TestSharedEngines(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.Start(ctx); err != nil {
-			t.Fatal(err)
-		}
-		defer e.Stop(context.Background())
+		startEngine(t, ctx, e)
 		engines[i] = e
 	}
 	id, err := engines[0].SubmitJob(ctx, "shared", sf.IDRangeSlicer{Start: 0, End: 40, Step: 4})

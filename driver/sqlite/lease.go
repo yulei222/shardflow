@@ -12,15 +12,12 @@ import (
 
 // 只有条件更新恰好命中一行才能确认执行权。SQL 执行成功也可能意味着租约已失效。
 func checkCAS(result sql.Result, err error) error {
+	err = checkOne(result, err)
+	if errors.Is(err, errNoChange) {
+		return sf.ErrLeaseLost
+	}
 	if err != nil {
 		return fmt.Errorf("update lease: %w", err)
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("lease rows: %w", err)
-	}
-	if n != 1 {
-		return sf.ErrLeaseLost
 	}
 	return nil
 }
@@ -30,6 +27,7 @@ func (s *TaskRepository) Claim(ctx context.Context, now time.Time, ttl time.Dura
 	if err := sf.ValidateLeaseTime(now, ttl); err != nil {
 		return sf.Slice{}, err
 	}
+	var missed sf.Lease
 	for {
 		var work sf.Slice
 		var at int64
@@ -49,10 +47,12 @@ func (s *TaskRepository) Claim(ctx context.Context, now time.Time, ttl time.Dura
 		work.ReadyAt = time.Unix(0, at).UTC()
 		work.ExpiresAt = now.Add(ttl)
 		// 查询只选出候选记录。状态和版本仍匹配时才能领取，防止读到旧页后抢走下一轮工作。
-		err = checkCAS(s.db.ExecContext(ctx, `UPDATE slices SET status=?,expires_at=?,version=version+1
+		err = checkOne(s.db.ExecContext(ctx, `UPDATE slices SET status=?,expires_at=?,version=version+1
    WHERE id=? AND status=? AND version=? AND ready_at<=?`,
 			sf.Running, work.ExpiresAt.UnixNano(), work.ID, sf.Pending, work.Version, now.UnixNano()))
-		if errors.Is(err, sf.ErrLeaseLost) {
+		// 竞争者领取必定改变版本。同一版本连续未命中说明写入被跳过，交还 Worker 退避。
+		if errors.Is(err, errNoChange) && missed != work.Lease {
+			missed = work.Lease
 			continue
 		}
 		if err != nil {

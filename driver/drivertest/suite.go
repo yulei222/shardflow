@@ -16,6 +16,7 @@ import (
 func Run(t *testing.T, fresh func(*testing.T) sf.TaskRepository) {
 	t.Helper()
 	boundaries(t, fresh)
+	progressLimits(t, fresh)
 	now := time.Unix(1700000000, 0).UTC()
 	const ttl = time.Minute
 	create := func(t *testing.T, s sf.TaskRepository) int64 {
@@ -311,8 +312,22 @@ func boundaries(t *testing.T, fresh func(*testing.T) sf.TaskRepository) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.Commit(ctx, child.Lease, now, sf.Checkpoint{Status: sf.Succeeded, Items: []sf.FailedItem{item}}); !errors.Is(err, sf.ErrInvalid) {
+		for _, bad := range []sf.Checkpoint{
+			{Status: sf.Succeeded, Processed: 1, Items: []sf.FailedItem{item}},
+			{Status: sf.Succeeded, Processed: 99},
+			{Status: sf.Succeeded},
+			{Status: sf.Pending, ReadyAt: now, Processed: 1},
+			{Status: sf.Failed, Processed: 1},
+		} {
+			if err := s.Commit(ctx, child.Lease, now, bad); !errors.Is(err, sf.ErrInvalid) {
+				t.Fatalf("invalid retry %+v: %v", bad, err)
+			}
+		}
+		if err := s.Commit(ctx, child.Lease, now, sf.Checkpoint{Status: sf.Succeeded, Processed: 1}); err != nil {
 			t.Fatal(err)
+		}
+		if j, err := s.Job(ctx, id); err != nil || !j.Done() || j.Processed != 1 || j.RetrySucceeded != 1 {
+			t.Fatal(j, err)
 		}
 	})
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/yulei222/shardflow/driver/sqlite"
 )
 
-func open(t *testing.T, path string) *sqlite.TaskRepository {
+func open(t testing.TB, path string) *sqlite.TaskRepository {
 	t.Helper()
 	s, err := sqlite.Open(t.Context(), path)
 	if err != nil {
@@ -25,17 +25,27 @@ func open(t *testing.T, path string) *sqlite.TaskRepository {
 	return s
 }
 
+func openDB(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
 func TestTaskRepository(t *testing.T) {
 	drivertest.Run(t, func(t *testing.T) sf.TaskRepository { return open(t, ":memory:") })
 }
 
 func BenchmarkPage(b *testing.B) {
 	ctx, now := b.Context(), time.Now()
-	s, err := sqlite.Open(ctx, ":memory:")
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer s.Close()
+	s := open(b, ":memory:")
 	if _, err := s.CreateJob(ctx, "bench", []sf.SliceSpec{{Start: 0, End: 100}}, now); err != nil {
 		b.Fatal(err)
 	}
@@ -80,11 +90,7 @@ func TestBoundTextRoundTrip(t *testing.T) {
 	if err := repo.Commit(ctx, second.Lease, now, change); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := openDB(t, path)
 	var matches int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM slices WHERE job_id=? AND last_error=?", id, "unknown").Scan(&matches); err != nil || matches != 2 {
 		t.Fatal("unexpected diagnostic on disk", err)

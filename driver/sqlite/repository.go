@@ -29,7 +29,7 @@ var ErrPruneUnsupported = errors.New("sqlite: pruning requires Open and non-reus
 var _ sf.HistoryPruner = (*TaskRepository)(nil)
 var _ sf.TaskRepository = (*TaskRepository)(nil)
 
-// Open 打开受信任的 SQLite 文件路径或 :memory:，初始化缺失的表和索引。
+// Open 打开受信任的 SQLite 文件路径或 :memory:，原子初始化表和索引并确认必需列存在。
 // 每个连接池只使用一个连接。IMMEDIATE 事务在读取旧游标前取得写权限，避免并发写入改变父记录。
 // 调用方应在引擎停止后调用 [TaskRepository.Close]。
 func Open(ctx context.Context, path string) (*TaskRepository, error) {
@@ -48,15 +48,32 @@ func Open(ctx context.Context, path string) (*TaskRepository, error) {
 	db.SetMaxIdleConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	if _, err := db.ExecContext(ctx, schema); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize schema: %w", err)
+	r := &TaskRepository{db: db, prunable: true}
+	err = r.write(ctx, "schema", func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("initialize schema: %w", err)
+		}
+		// CREATE IF NOT EXISTS 不检查已有表。启动前解析读写所需的列，避免领取后才发现缺列。
+		if _, err := tx.ExecContext(ctx, `SELECT j.id,j.name,j.created_at,j.total,j.processed,
+			s.id,s.job_id,s.range_start,s.range_end,s.page_cursor,s.item_id,s.attempt,s.status,
+			s.ready_at,s.expires_at,s.version,s.processed,s.last_error FROM jobs j, slices s LIMIT 0`); err != nil {
+			return fmt.Errorf("validate schema columns: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
 	}
-	return &TaskRepository{db: db, prunable: true}, nil
+	return r, nil
 }
 
-// New 包装由调用方配置并建好表的连接池。外部连接池不开放历史清理。
-func New(db *sql.DB) *TaskRepository { return &TaskRepository{db: db} }
+// New 包装由调用方配置并建好表的连接池。传入 nil 时返回 nil。外部连接池不开放历史清理。
+func New(db *sql.DB) *TaskRepository {
+	if db == nil {
+		return nil
+	}
+	return &TaskRepository{db: db}
+}
 
 // Close 关闭底层连接池，包括通过 [New] 传入的连接池。关闭前应停止所有使用它的引擎。
 func (s *TaskRepository) Close() error {

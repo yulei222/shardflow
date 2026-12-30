@@ -3,6 +3,7 @@ package shardflow_test
 import (
 	"context"
 	"errors"
+	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,6 +11,42 @@ import (
 	sf "github.com/yulei222/shardflow"
 	"github.com/yulei222/shardflow/driver/memory"
 )
+
+// 即使最短退避也越过 Unix 纳秒上界时，检查点仍须一次提交并保留上一页的进度。
+func TestRetryTimeOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		processed, failed, retryFailed int64
+	}{
+		{"batch", 1, 1, 0},
+		{"item", 2, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := clock()
+			c.now = time.Unix(0, math.MaxInt64-int64(10*time.Second))
+			failure := sf.Retryable(errors.New("downstream"))
+			e := engine(t, memory.New(), func(_ context.Context, b sf.Batch) (sf.BatchResult, error) {
+				if b.Cursor == "" {
+					return sf.BatchResult{Count: 1, Next: "page2"}, nil
+				}
+				if tc.failed > 0 {
+					return sf.BatchResult{}, failure
+				}
+				return sf.BatchResult{Count: 2, Failures: []sf.ItemFailure{{ID: "bad", Err: failure}}}, nil
+			}, sf.WithClock(c), sf.WithLeaseTTL(time.Second), sf.WithWorkers(1), sf.WithRetry(2, time.Minute, time.Minute))
+			id := submit(t, e)
+			until(t, func() bool {
+				s, err := e.Snapshot(t.Context(), 0, 1)
+				return err == nil && s.Calls == 2 && s.Busy == 0
+			})
+			j, err := e.Job(t.Context(), id)
+			if err != nil || !j.Done() || j.Processed != tc.processed || j.Failed != tc.failed ||
+				j.RetryFailed != tc.retryFailed || j.LastError != sf.ErrorCode(failure) {
+				t.Fatal(j, err)
+			}
+		})
+	}
+}
 
 func TestPartialRetry(t *testing.T) {
 	c := clock()

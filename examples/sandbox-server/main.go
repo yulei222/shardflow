@@ -103,10 +103,11 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("engine: %w", err)
 	}
 	demo.engine = engine
-	if err := engine.Start(ctx); err != nil {
+	// 信号只取消 HTTP 请求，给已领取的批次留出独立的排空时间。
+	if err := engine.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
-	defer engine.Stop(context.Background())
+	defer func() { _ = engine.Stop(context.WithoutCancel(ctx)) }() // 启动失败或排空超时也要回收。
 	server := &http.Server{Addr: "127.0.0.1:8080", Handler: dashboard.NewSandboxHandler(engine, demo),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	listener, err := net.Listen("tcp", server.Addr)
@@ -121,11 +122,11 @@ func run(ctx context.Context) error {
 	case err := <-done:
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
-		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		shutdownErr := server.Shutdown(stop)
+		shutdownErr := errors.Join(server.Shutdown(stop), engine.Shutdown(stop))
 		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serve: %w", err)
+			return errors.Join(fmt.Errorf("serve: %w", err), shutdownErr)
 		}
 		if shutdownErr != nil {
 			return fmt.Errorf("shutdown: %w", shutdownErr)
@@ -136,8 +137,9 @@ func run(ctx context.Context) error {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx); err != nil {
+	err := run(ctx)
+	stop()
+	if err != nil {
 		slog.Error("sandbox", "error_code", sf.ErrorCode(err))
 		os.Exit(1)
 	}
