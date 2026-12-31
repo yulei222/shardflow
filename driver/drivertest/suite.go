@@ -12,6 +12,25 @@ import (
 	sf "github.com/yulei222/shardflow"
 )
 
+// BenchmarkPage 在空仓库中反复领取同一分片并提交下一页检查点。
+func BenchmarkPage(b *testing.B, s sf.TaskRepository) {
+	ctx, now := b.Context(), time.Unix(1700000000, 0)
+	if _, err := s.CreateJob(ctx, "bench", []sf.SliceSpec{{End: 100}}, now); err != nil {
+		b.Fatal(err)
+	}
+	c := sf.Checkpoint{Status: sf.Pending, ReadyAt: now, Processed: 100}
+	b.ReportAllocs()
+	for b.Loop() {
+		work, err := s.Claim(ctx, now, time.Minute)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.Commit(ctx, work.Lease, now, c); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // Run 检查任务发布、租约隔离、检查点和重试行为。fresh 必须为每个子测试提供空仓库。
 func Run(t *testing.T, fresh func(*testing.T) sf.TaskRepository) {
 	t.Helper()

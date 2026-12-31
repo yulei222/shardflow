@@ -6,8 +6,7 @@ import (
 )
 
 // 正常停止时结束续租。续租失败交给执行方取消批次，并结合提交结果判断是否失去租约。
-func (e *Engine) heartbeat(ctx context.Context, lease Lease) error {
-	t := e.cfg.clock.NewTicker(e.cfg.ttl / 3)
+func (e *Engine) heartbeat(ctx context.Context, lease Lease, t Ticker) error {
 	defer t.Stop()
 	for {
 		select {

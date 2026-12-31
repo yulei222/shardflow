@@ -139,11 +139,6 @@ func TestSlowBatchKeepsLease(t *testing.T) {
 	}, sf.WithWorkers(2), sf.WithClock(c), sf.WithLeaseTTL(150*time.Millisecond))
 	id := submit(t, e)
 	awaitSignal(t, started)
-	until(t, func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return len(c.tickers) == 4 // 两个 Worker、回收器、一个心跳。
-	})
 	for i := range 8 {
 		c.advance(50 * time.Millisecond)
 		until(t, func() bool { return repo.renewals.Load() == int32(i+1) })

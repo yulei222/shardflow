@@ -70,7 +70,6 @@ func TestHeartbeatDuringCommit(t *testing.T) {
 			}, sf.WithClock(c), sf.WithWorkers(1), sf.WithLeaseTTL(3*time.Second), sf.WithLogger(logger))
 			id := submit(t, e)
 			awaitSignal(t, repo.entered)
-			until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 })
 			c.advance(time.Second)
 			until(t, func() bool {
 				s, err := e.Snapshot(t.Context(), 0, 1)
@@ -107,6 +106,15 @@ func (r stoppingRenewal) Renew(ctx context.Context, _ sf.Lease, _ time.Time, _ t
 	return r.err
 }
 
+// 回调开始时心跳定时器已经注册，测试可安全推进时钟。
+func blockUntilCanceled(started chan<- struct{}) sf.BatchHandlerFunc {
+	return func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
+		close(started)
+		<-ctx.Done()
+		return sf.BatchResult{}, ctx.Err()
+	}
+}
+
 func TestHeartbeatDuringStop(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -123,12 +131,11 @@ func TestHeartbeatDuringStop(t *testing.T) {
 			repo := stoppingRenewal{memory.New(), make(chan struct{}), tc.err}
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewJSONHandler(&logs, nil))
-			e := engine(t, repo, func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
-				<-ctx.Done()
-				return sf.BatchResult{}, ctx.Err()
-			}, sf.WithClock(c), sf.WithWorkers(1), sf.WithLeaseTTL(3*time.Second), sf.WithLogger(logger))
+			started := make(chan struct{})
+			e := engine(t, repo, blockUntilCanceled(started), sf.WithClock(c), sf.WithWorkers(1),
+				sf.WithLeaseTTL(3*time.Second), sf.WithLogger(logger))
 			submit(t, e)
-			until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 })
+			awaitSignal(t, started)
 			c.advance(time.Second)
 			awaitSignal(t, repo.entered)
 			if err := e.Stop(t.Context()); err != nil {
@@ -159,14 +166,10 @@ func (s *observed) Renew(ctx context.Context, l sf.Lease, now time.Time, ttl tim
 
 func TestHeartbeatStopReap(t *testing.T) {
 	c, s := clock(), &observed{TaskRepository: memory.New()}
-	started := make(chan struct{}, 1)
-	e := engine(t, s, func(ctx context.Context, b sf.Batch) (sf.BatchResult, error) {
-		started <- struct{}{}
-		<-ctx.Done()
-		return sf.BatchResult{}, ctx.Err()
-	}, sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second))
+	started := make(chan struct{})
+	e := engine(t, s, blockUntilCanceled(started), sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second))
 	id := submit(t, e)
-	until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 && len(started) == 1 })
+	awaitSignal(t, started)
 	if err := e.Start(t.Context()); !errors.Is(err, sf.ErrStarted) {
 		t.Fatal(err)
 	}

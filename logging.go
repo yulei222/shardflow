@@ -32,7 +32,6 @@ func SafeErrorCode(code string) string {
 
 // ErrorCode 返回固定诊断码，不格式化原始错误。重试决策应使用 [IsFatal]。
 func ErrorCode(err error) string {
-	var c *classified
 	switch {
 	case err == nil:
 		return ""
@@ -50,17 +49,18 @@ func ErrorCode(err error) string {
 		return codeTimeout
 	case errors.Is(err, context.Canceled):
 		return codeCanceled
-	case errors.As(err, &c):
-		if d, ok := c.cause.(diagnostic); ok {
-			return d.code
-		}
-		if c.fatal {
-			return codeFatal
-		}
-		return codeRetry
-	default:
+	}
+	var c *classified
+	if !errors.As(err, &c) {
 		return codeUnknown
 	}
+	if d, ok := c.cause.(diagnostic); ok {
+		return d.code
+	}
+	if c.fatal {
+		return codeFatal
+	}
+	return codeRetry
 }
 
 // 日志仅使用调度标识，不把业务上下文、批次数据或错误原文传给宿主的日志处理器。

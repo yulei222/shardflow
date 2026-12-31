@@ -235,7 +235,7 @@ Apple M1 Pro，darwin/arm64，Go 1.25.6，执行 `make bench`。[流式基准](t
 
 ### 并行与串行操作
 
-并行基准使用 `RunParallel`。熔断器测量关闭状态下的空处理器调用，内存仓库每轮领取并提交一次以复用就绪分片。串行 BenchmarkPage 每轮领取并提交同一分片的下一页检查点，成功条数增加 100。
+并行基准使用 `RunParallel`。熔断器测量关闭状态下的空处理器调用，内存仓库每轮领取并提交一次以复用就绪分片。两个驱动共用[串行 BenchmarkPage](driver/drivertest/suite.go)，每轮领取并提交同一分片的下一页检查点，成功条数增加 100。
 
 | 操作 | 迭代次数 | ns/op | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: |

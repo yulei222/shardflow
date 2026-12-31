@@ -52,7 +52,6 @@ func TestShutdownDrainsCurrentPage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	c := clock()
-	c.tickOnStart = true
 	repo := &shutdownRepo{&observed{TaskRepository: memory.New()}, make(chan (<-chan struct{}), 1)}
 	started, release := make(chan struct{}), make(chan struct{})
 	e := engine(t, repo, func(ctx context.Context, b sf.Batch) (sf.BatchResult, error) {
@@ -73,6 +72,7 @@ func TestShutdownDrainsCurrentPage(t *testing.T) {
 	}
 	id := submit(t, e)
 	awaitSignal(t, started)
+	c.advance(time.Second)
 	until(t, func() bool { return repo.renewals.Load() == 1 })
 	done := make(chan error, 1)
 	go func() { done <- e.Shutdown(ctx) }()

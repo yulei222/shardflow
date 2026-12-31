@@ -23,12 +23,19 @@ type demo struct {
 	engine *sf.Engine
 	f      dashboard.Faults
 	err    error
+	reads  int
 }
 
 var _ dashboard.Sandbox = (*demo)(nil)
 
-func (*demo) MaxItems() int64                { return 10 }
-func (d *demo) Faults() dashboard.Faults     { return d.f }
+func (d *demo) MaxItems() int64 {
+	d.reads++
+	return 10
+}
+func (d *demo) Faults() dashboard.Faults {
+	d.reads++
+	return d.f
+}
 func (d *demo) SetFaults(f dashboard.Faults) { d.f = f }
 func (d *demo) Submit(ctx context.Context, n int64) (int64, error) {
 	if d.err != nil {
@@ -108,12 +115,17 @@ func TestJobResources(t *testing.T) {
 			t.Fatal(j, err)
 		}
 	}
+	d.reads = 0
+	request(t, h, "HEAD", path, "", 200)
 	for q, id := range map[string]string{"?limit=1": "2", "?before=2&limit=100": "1", "?before=1": ""} {
 		var page struct{ Jobs []httpJob }
 		w := request(t, h, "GET", path+q, "", 200)
 		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Jobs == nil || (id == "" && len(page.Jobs) != 0) || (id != "" && (len(page.Jobs) != 1 || page.Jobs[0].ID != id)) {
 			t.Fatal(q, page, err)
 		}
+	}
+	if d.reads != 0 {
+		t.Fatalf("job list read sandbox state %d times", d.reads)
 	}
 	request(t, h, "GET", path+"/3", "", 404)
 	request(t, h, "GET", path+"/0", "", 400)

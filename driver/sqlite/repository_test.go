@@ -44,22 +44,7 @@ func TestTaskRepository(t *testing.T) {
 }
 
 func BenchmarkPage(b *testing.B) {
-	ctx, now := b.Context(), time.Now()
-	s := open(b, ":memory:")
-	if _, err := s.CreateJob(ctx, "bench", []sf.SliceSpec{{Start: 0, End: 100}}, now); err != nil {
-		b.Fatal(err)
-	}
-	c := sf.Checkpoint{Status: sf.Pending, ReadyAt: now, Processed: 100}
-	b.ReportAllocs()
-	for b.Loop() {
-		work, err := s.Claim(ctx, now, time.Minute)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if err := s.Commit(ctx, work.Lease, now, c); err != nil {
-			b.Fatal(err)
-		}
-	}
+	drivertest.BenchmarkPage(b, open(b, ":memory:"))
 }
 
 // TestBoundTextRoundTrip 验证业务标识按原值读回，诊断字段只保留错误码。

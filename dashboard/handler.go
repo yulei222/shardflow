@@ -54,7 +54,7 @@ func NewSandboxHandler(engine *sf.Engine, demo Sandbox) http.Handler {
 			respond(w, http.StatusOK, demo.Faults())
 		}, "PUT", h.faults))
 	}
-	mux.HandleFunc("/api/jobs", resource(h.page(true), "POST", submit))
+	mux.HandleFunc("/api/jobs", resource(handler{engine: engine}.page(true), "POST", submit))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { problem(w, http.StatusNotFound, "unknown resource") })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 每次请求生成独立的追踪 ID。同一任务的后续查询使用新的请求 ID。

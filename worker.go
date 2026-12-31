@@ -50,9 +50,10 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	done := make(chan struct{})
 	var committing atomic.Bool
 	var lateLoss error
+	ticker := e.cfg.clock.NewTicker(e.cfg.ttl / 3) // 在回调开始前注册，心跳退出时停止。
 	go func() {
 		defer close(done)
-		if err := e.heartbeat(run, scope.lease); err != nil {
+		if err := e.heartbeat(run, scope.lease, ticker); err != nil {
 			cancel()
 			// 提交生效后租约已释放，续租可能先于 Commit 返回。仅延后判断这类告警。
 			if committing.Load() && soleCause(err, ErrLeaseLost) {

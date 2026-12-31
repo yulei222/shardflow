@@ -6,7 +6,7 @@
 
 | 资源 | 方法 | 语义 |
 | --- | --- | --- |
-| `api/jobs` | GET | 降序任务页，空页返回 `{"jobs":[]}` |
+| `api/jobs` | GET | 降序任务页，空页返回 `{"jobs":[]}`。GET 和 HEAD 均不读取沙盒状态 |
 | `api/jobs/{id}` | GET | 按正 int64 ID 查询快照，未找到返回 404 |
 | `api/snapshot` | GET | 本机指标与同一页任务 |
 | `api/events` | GET | SSE 立即发送快照，随后每 500 ms 更新最新 20 个任务 |

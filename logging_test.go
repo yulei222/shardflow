@@ -295,12 +295,13 @@ func (failedRenewal) Renew(context.Context, sf.Lease, time.Time, time.Duration) 
 
 func TestBlockedLogAfterLeaseLoss(t *testing.T) {
 	c := clock()
-	canceled := make(chan struct{})
+	started, canceled := make(chan struct{}), make(chan struct{})
 	opt, w := slowLogger(t)
 	defer close(w.release)
 	ctx := t.Context()
 	repo := failedRenewal{memory.New()}
 	e := engine(t, repo, func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
+		close(started)
 		<-ctx.Done()
 		close(canceled)
 		return sf.BatchResult{}, ctx.Err()
@@ -311,7 +312,7 @@ func TestBlockedLogAfterLeaseLoss(t *testing.T) {
 	if err := e.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 })
+	awaitSignal(t, started)
 	c.advance(time.Second)
 	awaitSignal(t, w.entered)
 	awaitSignal(t, canceled)
@@ -332,17 +333,15 @@ func TestBlockedLogDuringReap(t *testing.T) {
 	}
 	opt, w := slowLogger(t)
 	defer close(w.release)
-	e := engine(t, repo, func(ctx context.Context, _ sf.Batch) (sf.BatchResult, error) {
-		<-ctx.Done()
-		return sf.BatchResult{}, ctx.Err()
-	}, sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second), opt)
+	started := make(chan struct{})
+	e := engine(t, repo, blockUntilCanceled(started), sf.WithWorkers(1), sf.WithClock(c), sf.WithLeaseTTL(3*time.Second), opt)
 	if _, err := repo.CreateJob(ctx, "active", []sf.SliceSpec{{End: 1}}, c.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	until(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.tickers) == 3 })
+	awaitSignal(t, started)
 	for i := 1; i <= 2; i++ {
 		c.advance(time.Second)
 		until(t, func() bool {
