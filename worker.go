@@ -14,13 +14,12 @@ func (e *Engine) worker(ctx, claims context.Context, workerID int) {
 	for claims.Err() == nil {
 		s, err := e.repository.Claim(claims, e.cfg.clock.Now(), e.cfg.ttl)
 		if err == nil {
-			// 与停机并发的领取若已成功，也按在途批次处理，避免留下无人续租的记录。
+			// 排空期间若领取成功，仍按在途批次处理，避免留下无人续租的记录。
 			e.busy.Add(1)
 			run := NewTrace(ctx)
 			scope := logScope{worker: workerID, job: s.JobID, lease: s.Lease, attempt: s.Attempt, traceID: TraceID(run)}
 			batchErr, commitErr := e.execute(run, s, scope)
 			e.busy.Add(-1)
-			// 在提交检查点并回收心跳协程后再报告错误，避免日志处理延迟影响续租。
 			e.logFailure(slog.LevelWarn, "batch failed", scope, batchErr)
 			e.logFailure(slog.LevelError, "commit checkpoint", scope, commitErr)
 			continue
@@ -36,7 +35,7 @@ func (e *Engine) worker(ctx, claims context.Context, workerID int) {
 	}
 }
 
-// 每次领取只执行一页。心跳覆盖业务调用和检查点提交，返回前必须等待心跳退出。
+// 每次领取只执行一页。心跳覆盖业务调用和检查点提交，退出后再由 Worker 报告批次错误。
 func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr, commitErr error) {
 	if ctx.Err() != nil || !e.cfg.clock.Now().Before(s.ExpiresAt) {
 		return
@@ -50,12 +49,13 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	done := make(chan struct{})
 	var committing atomic.Bool
 	var lateLoss error
-	ticker := e.cfg.clock.NewTicker(e.cfg.ttl / 3) // 在回调开始前注册，心跳退出时停止。
+	// 回调开始前注册定时器，由心跳协程在退出时停止。
+	ticker := e.cfg.clock.NewTicker(e.cfg.ttl / 3)
 	go func() {
 		defer close(done)
 		if err := e.heartbeat(run, scope.lease, ticker); err != nil {
 			cancel()
-			// 提交生效后租约已释放，续租可能先于 Commit 返回。仅延后判断这类告警。
+			// Commit 返回前可能已释放租约。若只收到租约丢失错误，等提交结果确定后再决定是否告警。
 			if committing.Load() && soleCause(err, ErrLeaseLost) {
 				lateLoss = err
 				return
@@ -66,7 +66,8 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	defer func() {
 		canceled := run.Err()
 		cancel()
-		<-done // 等心跳退出后才能读取 lateLoss。
+		// 心跳协程可能写入 lateLoss，等它退出后再读取。
+		<-done
 		if lateLoss != nil && commitErr != nil {
 			e.logFailure(slog.LevelWarn, "renew lease", scope, lateLoss)
 		}
@@ -82,7 +83,6 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 	}
 	e.calls.Add(1)
 	handle := trace.StartRegion(run, "shardflow.handle")
-	// 限流、熔断和业务处理都使用同一个可取消的上下文。
 	change, err := e.invoke(run, b)
 	handle.End()
 	if run.Err() != nil {
@@ -93,8 +93,8 @@ func (e *Engine) execute(ctx context.Context, s Slice, scope logScope) (batchErr
 		change = e.retry(s, err)
 	}
 	commit := trace.StartRegion(run, "shardflow.commit")
-	// 取消信号和提交可能同时发生，最终写入权限由仓库在提交时校验。
 	committing.Store(true)
+	// 取消和提交可能并发，仓库仍须在写入时校验租约。
 	commitErr = e.repository.Commit(run, s.Lease, e.cfg.clock.Now(), change)
 	if change.Processed > 0 && soleCause(commitErr, ErrProgressOverflow) && run.Err() == nil {
 		// 总数只增不减，重放同一页永远无法成功。原检查点已被拒绝，沿用原租约和游标记录失败。

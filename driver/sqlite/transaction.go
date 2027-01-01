@@ -9,16 +9,15 @@ import (
 	"time"
 )
 
-// write 在清理完成前独占连接。SQLite 的 COMMIT 遇到读锁时可能保留事务，
-// 而 database/sql 已将 Tx 标记为结束，直接归还连接会让下一个请求读到未提交的数据。
+// write 在清理完成前独占连接。提交遇锁时，database/sql 已结束 Tx，SQLite 却可能仍保留未提交的事务。
 func (s *TaskRepository) write(ctx context.Context, operation string, apply func(*sql.Tx) error) (err error) {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("connect for %s: %w", operation, err)
 	}
-	defer func() { _ = conn.Close() }() // 事务结果已确定，丢弃坏连接后 Close 可能返回 ErrConnDone。
-	// 请求取消时 database/sql 的后台回滚会吞掉驱动错误。仅事务生命周期与取消脱钩，
-	// 获取连接和事务内的 SQL 仍使用请求上下文，由当前协程决定提交或回滚。
+	// 事务结果已确定，丢弃坏连接后 Close 可能返回 ErrConnDone。
+	defer func() { _ = conn.Close() }()
+	// 仅事务生命周期与请求取消脱钩，避免后台回滚吞掉驱动错误。取连接和执行 SQL 仍使用 ctx。
 	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return fmt.Errorf("begin %s: %w", operation, err)

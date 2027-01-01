@@ -114,7 +114,8 @@ func TestCommitBusy(t *testing.T) {
 				t.Fatal(err)
 			}
 			if op == "CreateJob" {
-				r = New(r.db) // 外部传入的池也必须清理失败事务。
+				// 外部传入的连接池也必须清理提交失败的事务。
+				r = New(r.db)
 			}
 			specs := []sf.SliceSpec{{End: 2}}
 			change := sf.Checkpoint{Status: sf.Succeeded, Processed: 1,

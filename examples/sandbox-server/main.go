@@ -107,7 +107,8 @@ func run(ctx context.Context) error {
 	if err := engine.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
-	defer func() { _ = engine.Stop(context.WithoutCancel(ctx)) }() // 启动失败或排空超时也要回收。
+	// HTTP 服务启动失败或排空超时时，仍须等待引擎退出。
+	defer func() { _ = engine.Stop(context.WithoutCancel(ctx)) }()
 	server := &http.Server{Addr: "127.0.0.1:8080", Handler: dashboard.NewSandboxHandler(engine, demo),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	listener, err := net.Listen("tcp", server.Addr)

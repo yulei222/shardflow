@@ -4,6 +4,19 @@
 
 `make lint` 和 `make check` 需要 golangci-lint v2。CI 在 Go 1.24 上使用 [v2.8.0](https://github.com/golangci/golangci-lint/releases/tag/v2.8.0)。可将匹配本机平台的二进制放在 PATH 中，或通过 `make check GOLANGCI_LINT="/path/to/golangci-lint"` 指定位置。运行 SDK 和普通测试无需安装检查器。
 
+## Go 注释
+
+生产代码、测试、基准和示例都用中文写说明性注释。注释独立成行，紧贴对应声明、字段、语句或代码块上方，与代码同级缩进。不要在代码行尾追加说明。
+
+导出声明的文档注释以标识符开头，说明调用者需要知道的约束。实现注释优先解释操作顺序和失败边界。例如，[Worker](worker.go) 在读取续租结果前必须等待心跳退出。
+
+```go
+// 心跳协程可能写入 lateLoss，等它退出后再读取。
+<-done
+```
+
+保留 `//go:embed` 和 `//nolint` 的格式及作用范围。示例的 `// Output:` 保留在函数末尾。调整公开注释后，用 `go doc` 检查显示效果。
+
 ## 本地验证
 
 | 命令 | 覆盖内容 |

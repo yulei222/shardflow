@@ -17,5 +17,6 @@ func respond(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data) // 响应头已发送，写失败后不能再发送第二份响应。
+	// 响应头已发送，编码或写入失败时无法再改发错误响应。
+	_ = json.NewEncoder(w).Encode(data)
 }

@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"cmp"
 	"container/heap"
 
 	sf "github.com/yulei222/shardflow"
@@ -13,10 +14,7 @@ var _ heap.Interface = (*queue)(nil)
 
 func (q queue) Len() int { return len(q) }
 func (q queue) Less(i, j int) bool {
-	if q[i].ReadyAt.Equal(q[j].ReadyAt) {
-		return q[i].ID < q[j].ID
-	}
-	return q[i].ReadyAt.Before(q[j].ReadyAt)
+	return cmp.Or(q[i].ReadyAt.Compare(q[j].ReadyAt), cmp.Compare(q[i].ID, q[j].ID)) < 0
 }
 func (q queue) Swap(i, j int) { q[i], q[j] = q[j], q[i] }
 func (q *queue) Push(v any)   { *q = append(*q, v.(*sf.Slice)) }

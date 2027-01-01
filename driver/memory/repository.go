@@ -34,8 +34,7 @@ var _ sf.TaskRepository = (*TaskRepository)(nil)
 // New 创建空的任务状态仓库。需要协调执行的引擎必须共用同一实例。
 func New() *TaskRepository { return &TaskRepository{running: make(map[int64]*sf.Slice)} }
 
-// lock 仅在成功时交由调用方解锁。锁内只检查取消通道，避免调用外部上下文的方法。
-// 一旦通过检查，整次操作在同一临界区内完成，不因途中取消而留下部分写入。
+// lock 获锁后通过取消通道复查请求状态，避免持锁调用外部方法。成功时由调用方解锁。
 func (m *TaskRepository) lock(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -73,9 +72,14 @@ func (m *TaskRepository) CreateJob(ctx context.Context, name string, specs []sf.
 	}
 	defer m.mu.Unlock()
 	m.lastJob++
-	r := &record{job: sf.Job{ID: m.lastJob, Name: name, CreatedAt: now, Total: int64(len(specs))}}
-	for _, spec := range specs {
-		m.add(r, &sf.Slice{JobID: r.job.ID, Name: name, Spec: spec, Status: sf.Pending, ReadyAt: now})
+	r := &record{slices: make([]*sf.Slice, 0, len(specs))}
+	r.job = sf.Job{ID: m.lastJob, Name: name, CreatedAt: now, Total: int64(len(specs))}
+	m.ready = slices.Grow(m.ready, len(specs))
+	// 原分片共用一块存储，追加重试只扩展指针列表，不会改变原分片的地址。
+	work := make([]sf.Slice, len(specs))
+	for i, spec := range specs {
+		work[i] = sf.Slice{JobID: r.job.ID, Name: name, Spec: spec, Status: sf.Pending, ReadyAt: now}
+		m.add(r, &work[i])
 	}
 	m.jobs = append(m.jobs, r)
 	return r.job.ID, nil
@@ -127,7 +131,7 @@ func (m *TaskRepository) Renew(ctx context.Context, l sf.Lease, now time.Time, t
 	return nil
 }
 
-// Commit 持锁校验租约、创建独立失败项并推进父记录。单条重试不能派生新的失败项。
+// Commit 在锁内校验租约和任务进度上限，再写入失败项并推进父记录。单条重试不能派生新项。
 func (m *TaskRepository) Commit(ctx context.Context, l sf.Lease, now time.Time, c sf.Checkpoint) error {
 	if !sf.ValidUnixNano(now) {
 		return sf.ErrInvalid
@@ -147,14 +151,13 @@ func (m *TaskRepository) Commit(ctx context.Context, l sf.Lease, now time.Time, 
 		(c.Status == sf.Succeeded && c.Processed != 1) || (c.Status != sf.Succeeded && c.Processed != 0)) {
 		return sf.ErrInvalid
 	}
-	// 失败项需要从发生故障的那一页重新取数，必须先复制原游标再推进父记录。
 	i, _ := m.position(s.JobID)
 	r := m.jobs[i]
-	// 任务总量包含所有分片与单条重试，必须在发布任何子项前检查。
 	if c.Processed > math.MaxInt64-r.job.Processed {
 		return sf.ErrProgressOverflow
 	}
 	r.job.Processed += c.Processed
+	// 重试要从原页取数，先把当前游标复制给失败项，再推进父记录。
 	for _, item := range c.Items {
 		m.add(r, &sf.Slice{JobID: s.JobID, Name: s.Name, Spec: s.Spec, Cursor: s.Cursor,
 			ItemID: item.ID, Attempt: 1, ReadyAt: item.ReadyAt, Status: item.Status, LastError: sf.SafeErrorCode(item.Reason)})
@@ -194,9 +197,7 @@ func (m *TaskRepository) Reap(ctx context.Context, now time.Time) (int64, error)
 func (r *record) summary() sf.Job {
 	j := r.job
 	for _, s := range r.slices {
-		if s.LastError != "" {
-			j.LastError = s.LastError
-		}
+		j.LastError = cmp.Or(s.LastError, j.LastError)
 		switch {
 		case s.ItemID != "" && s.Status == sf.Succeeded:
 			j.RetrySucceeded++
@@ -255,8 +256,7 @@ func (m *TaskRepository) Jobs(ctx context.Context, before int64, limit int) ([]s
 	return out, nil
 }
 
-// PruneCompleted 按 ID 升序删除创建时间早于 before 的终态任务，最多删除 limit 个。
-// 任何尚未结束的分片或重试都会保留整个任务。已删除记录的 ID 不会复用。
+// PruneCompleted 按 ID 升序删除创建时间早于 before 的终态任务，最多 limit 个。已删除的 ID 不会复用。
 func (m *TaskRepository) PruneCompleted(ctx context.Context, before time.Time, limit int) (int, error) {
 	if err := sf.ValidatePrune(before, limit); err != nil {
 		return 0, err

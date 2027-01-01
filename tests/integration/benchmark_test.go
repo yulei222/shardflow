@@ -42,7 +42,8 @@ func benchmarkStream(b *testing.B, items, step int64, partial bool) {
 	sample()
 	runtime.GC()
 	runtime.ReadMemStats(&stats)
-	runtime.KeepAlive(repo) // 模拟任务结束后仍由宿主持有仓库，保留分片和失败记录。
+	// 模拟宿主在任务结束后继续持有仓库，让堆采样包含分片和失败记录。
+	runtime.KeepAlive(repo)
 	b.ReportMetric(float64(peak), "sampled-peak-HeapAlloc-B")
 	b.ReportMetric(float64(stats.HeapAlloc), "post-GC-HeapAlloc-B")
 }

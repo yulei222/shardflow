@@ -31,8 +31,8 @@ func (s *TaskRepository) PruneCompleted(ctx context.Context, before time.Time, l
 }
 
 func prune(ctx context.Context, tx *sql.Tx, before time.Time, limit int) (int, error) {
-	// 只认可建表模板中首列 ID 的自增声明，避免将其他列或注释中的关键字误判为主键约束。
 	var protected int
+	// 只检查首列 ID 的自增声明，避免把其他列或注释里的关键字误判为主键约束。
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema
 		WHERE type='table' AND name IN ('jobs','slices')
 		AND ltrim(substr(sql, instr(sql, '(') + 1), char(9,10,13,32))
@@ -67,7 +67,7 @@ func completed(ctx context.Context, tx *sql.Tx, before time.Time, limit int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("select terminal jobs: %w", err)
 	}
-	defer func() { _ = rows.Close() }() // 遍历结束后统一检查 rows.Err。
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64

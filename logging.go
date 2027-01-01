@@ -63,7 +63,7 @@ func ErrorCode(err error) string {
 	return codeRetry
 }
 
-// 日志仅使用调度标识，不把业务上下文、批次数据或错误原文传给宿主的日志处理器。
+// 日志仅使用调度标识，避免队列和宿主处理器持有业务上下文、批次数据或错误原文。
 type logScope struct {
 	traceID         string
 	worker, attempt int
@@ -73,7 +73,6 @@ type logScope struct {
 
 const logCapacity = 256
 
-// 队列只保存已过滤的值，避免持有原始错误或请求上下文。
 type logEvent struct {
 	at            time.Time
 	level         slog.Level
@@ -82,7 +81,6 @@ type logEvent struct {
 	count         int64
 }
 
-// 消费协程与引擎一起启动。停机时先等待调度协程退出，再停止接收提交日志。
 func (e *Engine) startLogs() func() {
 	queue := e.logs
 	if queue == nil {
@@ -104,7 +102,8 @@ func (e *Engine) startLogs() func() {
 		e.logs = nil
 		e.mu.Unlock()
 		close(queue)
-		cancel() // 通知处理器开始停机，写协程仍会消费剩余事件。
+		// 取消信号通知处理器停机，写协程仍会排空队列。
+		cancel()
 		<-done
 	}
 }
@@ -123,7 +122,7 @@ func (e *Engine) logSubmission(ctx context.Context, id int64) {
 	}
 }
 
-// 队列满时丢弃新事件并计数，避免慢日志写入阻塞 Worker、心跳和租约回收。
+// 启动前提交的日志也进入有界队列。队满时丢弃新事件并计数，避免阻塞调度。
 func (e *Engine) enqueue(event logEvent) {
 	select {
 	case e.logs <- event:

@@ -51,7 +51,8 @@ func (h handler) read(ctx context.Context, before int64, limit int) (frame, erro
 	for i, j := range snap.Jobs {
 		data.Jobs[i] = publicJob(j)
 	}
-	data.Snapshot.Jobs = nil // 事件流只保留已隐藏任务名的公开视图。
+	// 快照和事件流只保留已隐藏任务名的公开视图。
+	data.Snapshot.Jobs = nil
 	if h.demo != nil {
 		faults := h.demo.Faults()
 		data.Faults = &faults

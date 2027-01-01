@@ -97,7 +97,7 @@ func (s *TaskRepository) page(ctx context.Context, lo, hi int64, limit int) ([]s
 	if err != nil {
 		return nil, fmt.Errorf("query jobs: %w", err)
 	}
-	defer func() { _ = rows.Close() }() // 遍历结束后统一检查 rows.Err。
+	defer func() { _ = rows.Close() }()
 	out := make([]sf.Job, 0)
 	for rows.Next() {
 		var j sf.Job

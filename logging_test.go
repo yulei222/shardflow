@@ -192,7 +192,8 @@ func TestLogOverflowAndDrain(t *testing.T) {
 	if err := e.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	awaitSignal(t, w.entered) // 写协程已取走第一条事件，此时队列的 256 个位置均为空。
+	// 等写协程取走第一条事件，确保队列的 256 个位置都可用。
+	awaitSignal(t, w.entered)
 	specs, err := (sf.IDRangeSlicer{End: 300, Step: 1}).Split(ctx)
 	if err != nil {
 		t.Fatal(err)
